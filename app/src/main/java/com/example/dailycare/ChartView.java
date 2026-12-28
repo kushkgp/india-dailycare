@@ -2,13 +2,12 @@ package com.example.dailycare;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.view.View;
 
 import java.util.List;
 
-/** Small line chart, oldest value on the left, with dashed-look target lines. */
+/** Small line chart, oldest value on the left, with gridlines and dashed target lines. */
 public class ChartView extends View {
     private final List<int[]> series;
     private final int[] colors;
@@ -48,9 +47,16 @@ public class ChartView extends View {
 
         paint.setTextSize(12 * density);
         paint.setStyle(Paint.Style.FILL);
+        int muted = getContext().getColor(R.color.muted);
+        paint.setColor(getContext().getColor(R.color.line));
+        paint.setStrokeWidth(density);
+        for (int i = 0; i <= 4; i++) {
+            float y = i * (height - density) / 4;
+            canvas.drawLine(left, y, right, y, paint);
+        }
         for (int i = 0; i < targets.length; i++) {
             float y = y(targets[i], min, max, height);
-            paint.setColor(Color.GRAY);
+            paint.setColor(muted);
             paint.setStrokeWidth(density);
             for (float x = left; x < right; x += 12 * density) {
                 canvas.drawLine(x, y, Math.min(x + 6 * density, right), y, paint);
@@ -65,7 +71,7 @@ public class ChartView extends View {
             for (int i = 0; i < values.length; i++) {
                 float x = left + step * i;
                 float y = y(values[i], min, max, height);
-                canvas.drawCircle(x, y, 3 * density, paint);
+                canvas.drawCircle(x, y, (i == values.length - 1 ? 5 : 3) * density, paint);
                 if (i > 0) canvas.drawLine(x - step, y(values[i - 1], min, max, height), x, y, paint);
             }
         }

@@ -1,0 +1,28 @@
+<resources>
+    <color name="bg">#0F1514</color>
+    <color name="surface">#1A2321</color>
+    <color name="text">#E6EEEC</color>
+    <color name="muted">#A3B5B1</color>
+    <color name="line">#31403D</color>
+    <color name="primary">#5CC4B5</color>
+    <color name="on_primary">#00201C</color>
+    <color name="hero_start">#0D4A41</color>
+    <color name="hero_end">#146154</color>
+    <color name="ripple">#33FFFFFF</color>
+    <color name="ok">#8BD88F</color>
+    <color name="ok_bg">#1C3320</color>
+    <color name="warn">#F3C26B</color>
+    <color name="warn_bg">#3A2C12</color>
+    <color name="danger">#FFB4AB</color>
+    <color name="danger_bg">#41201D</color>
+    <color name="rose">#FFA79D</color>
+    <color name="rose_bg">#3D2321</color>
+    <color name="amber">#F3C26B</color>
+    <color name="amber_bg">#382C14</color>
+    <color name="leaf">#8BD88F</color>
+    <color name="leaf_bg">#1D3321</color>
+    <color name="violet">#C6B4FF</color>
+    <color name="violet_bg">#2C2545</color>
+    <color name="blue">#9CC8FF</color>
+    <color name="blue_bg">#1B2D42</color>
+</resources>

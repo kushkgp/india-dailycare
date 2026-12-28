@@ -8,8 +8,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
-import android.graphics.Typeface;
+import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -17,15 +16,17 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
+import android.graphics.drawable.GradientDrawable;
 import android.view.WindowInsets;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.CheckBox;
+import android.widget.ImageView;
+import android.widget.ProgressBar;
+import android.widget.Switch;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -46,12 +47,14 @@ public class MainActivity extends Activity {
     private static final long DAY_MS = 24L * 60 * 60 * 1000;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private Ui ui;
     private LinearLayout page;
     private boolean onHome = true;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        ui = new Ui(this);
         Reminders.scheduleAll(this);
         showHome();
         if (!Reminders.prefs(this).getBoolean("welcomed", false)) welcome();
@@ -98,50 +101,91 @@ public class MainActivity extends Activity {
     // ---------- Screens ----------
 
     private void showHome() {
-        start("Daily Care", true);
+        start(null, "Home");
         long today = today();
-        heading("Today's message");
-        text(Tips.forDay(today));
+        java.time.LocalTime time = java.time.LocalTime.now();
+        String greeting = time.getHour() < 12 ? "Good morning"
+                : time.getHour() < 17 ? "Good afternoon" : "Good evening";
+        page.addView(ui.text("Daily Care", 28, R.color.text, true));
+        page.addView(ui.text(greeting + "  \u00B7  "
+                + new SimpleDateFormat("EEEE, d MMM", Locale.getDefault()).format(new Date()),
+                16, R.color.muted, false));
 
-        heading("Today's tablets");
+        LinearLayout hero = ui.column();
+        GradientDrawable gradient = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[] {ui.color(R.color.hero_start), ui.color(R.color.hero_end)});
+        gradient.setCornerRadius(ui.dp(24));
+        hero.setBackground(gradient);
+        hero.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(20));
+        LinearLayout heroTitle = ui.row();
+        ImageView bulb = ui.icon(R.drawable.ic_bulb, R.color.surface);
+        bulb.setColorFilter(0xFFFFFFFF);
+        heroTitle.addView(bulb, new LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)));
+        TextView label = ui.text("  Today's health note", 14, R.color.surface, true);
+        label.setTextColor(0xCCFFFFFF);
+        heroTitle.addView(label);
+        hero.addView(heroTitle);
+        TextView tip = ui.text(Tips.forDay(today), 18, R.color.surface, false);
+        tip.setTextColor(0xFFFFFFFF);
+        hero.addView(tip, ui.spaced(8));
+        page.addView(hero, ui.spaced(16));
+
+        section("Today's tablets");
         List<Db.Medicine> meds = Db.get(this).medicines();
-        if (meds.isEmpty()) text("No tablets added yet.");
-        Calendarish now = new Calendarish();
+        LinearLayout tablets = card();
+        if (meds.isEmpty()) tablets.addView(ui.text("No tablets added yet.", 16, R.color.muted, false));
+        int nowMinute = time.getHour() * 60 + time.getMinute();
         for (Db.Medicine m : meds) {
             for (int minute : m.times) {
                 int status = Db.get(this).dose(m.id, today, minute);
                 String state = status == 1 ? "taken" : status == 0 ? "skipped"
-                        : minute <= now.minuteOfDay ? "DUE" : "later";
-                button(Plan.formatTime(minute) + "  " + m.name + "  (" + state + ")",
-                        v -> markDose(m, today, minute));
+                        : minute <= nowMinute ? "due" : "later";
+                tablets.addView(doseRow(m, today, minute, state), Ui.wide());
             }
             if (Plan.needsRefill(m.stock, m.perDose, m.times.size())) {
-                warning(m.name + ": " + Plan.daysLeft(m.stock, m.perDose, m.times.size())
-                        + " days of tablets left. Please refill.");
+                banner(tablets, m.name + ": " + Plan.daysLeft(m.stock, m.perDose, m.times.size())
+                        + " days of tablets left. Please refill.", R.color.warn, R.color.warn_bg);
             }
         }
 
-        heading("Record");
-        button("Blood pressure", v -> showBp());
-        button("Sugar", v -> showSugar());
-        button("Exercise", v -> showExercise());
-        button("Stress and breathing", v -> showStress());
+        section("Record");
+        List<Db.Reading> bp = Db.get(this).readings(Db.BP, 0, 1);
+        List<Db.Reading> sugar = Db.get(this).readings(Db.SUGAR, 0, 1);
+        List<Db.Reading> stress = Db.get(this).readings(Db.STRESS, 0, 1);
+        LinearLayout first = ui.row();
+        tile(first, R.drawable.ic_app, R.color.rose, R.color.rose_bg, "Blood pressure",
+                bp.isEmpty() ? "No reading yet" : "Last " + bp.get(0).v1 + "/" + bp.get(0).v2, v -> showBp());
+        tile(first, R.drawable.ic_drop, R.color.amber, R.color.amber_bg, "Sugar",
+                sugar.isEmpty() ? "No reading yet" : "Last " + sugar.get(0).v1 + " mg/dL", v -> showSugar());
+        page.addView(first, Ui.wide());
+        LinearLayout second = ui.row();
+        tile(second, R.drawable.ic_walk, R.color.leaf, R.color.leaf_bg, "Exercise",
+                weekMinutes() + " of " + Plan.EXERCISE_GOAL_MINUTES + " min this week", v -> showExercise());
+        tile(second, R.drawable.ic_leaf, R.color.violet, R.color.violet_bg, "Stress and breathing",
+                stress.isEmpty() ? "Check in" : "Last " + stress.get(0).v1 + " of 5", v -> showStress());
+        page.addView(second, ui.spaced(12));
 
-        heading("Manage");
-        button("My tablets", v -> showMedicines());
-        button("Trends and doctor report", v -> showTrends());
-        button("History", v -> showHistory());
-        button("Reminders and targets", v -> showSettings());
-        button("Emergency: call 112", v -> call112());
+        LinearLayout manage = ui.row();
+        manage.setBackground(ui.touchable(ui.shape(R.color.surface, 20)));
+        manage.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14));
+        manage.addView(ui.badge(R.drawable.ic_pill, R.color.blue, R.color.blue_bg));
+        TextView manageText = ui.text("My tablets", 18, R.color.text, true);
+        manageText.setPadding(ui.dp(14), 0, 0, 0);
+        manage.addView(manageText);
+        manage.setOnClickListener(v -> showMedicines());
+        page.addView(manage, ui.spaced(12));
+
+        page.addView(ui.danger("Emergency: call 112", v -> call112()), ui.spaced(20));
     }
 
     private void showBp() {
-        start("Blood pressure", false);
-        text("Sit quietly for 5 minutes. Use a cuff monitor.");
-        EditText sys = number("Top number (systolic)");
-        EditText dia = number("Bottom number (diastolic)");
-        EditText pulse = number("Pulse (optional)");
-        button("Save", v -> {
+        start("Blood pressure", null);
+        LinearLayout form = card();
+        banner(form, "Sit quietly for 5 minutes. Use a cuff monitor.", R.color.blue, R.color.blue_bg);
+        EditText sys = number(form, "Top number (systolic)", "mmHg");
+        EditText dia = number(form, "Bottom number (diastolic)", "mmHg");
+        EditText pulse = number(form, "Pulse (optional)", "beats a minute");
+        form.addView(ui.primary("Save", v -> {
             int s = intOf(sys);
             int d = intOf(dia);
             boolean hasPulse = pulse.getText().length() > 0;
@@ -152,107 +196,161 @@ public class MainActivity extends Activity {
             }
             Db.get(this).addReading(Db.BP, s, d, p, "");
             showResult(Rules.bp(s, d, targets()));
-        });
+        }), ui.spaced(18));
     }
 
     private void showSugar() {
-        start("Sugar", false);
-        EditText value = number("Sugar in mg/dL");
-        List<String> labels = new ArrayList<>();
-        for (Rules.SugarTag tag : Rules.SugarTag.values()) labels.add(tag.label);
-        Spinner when = spinner(labels);
-        button("Save", v -> {
+        start("Sugar", null);
+        LinearLayout form = card();
+        EditText value = number(form, "Sugar reading", "mg/dL");
+        form.addView(ui.text("When was it taken?", 15, R.color.muted, true), ui.spaced(14));
+        Rules.SugarTag[] tags = Rules.SugarTag.values();
+        String[] labels = new String[tags.length];
+        for (int i = 0; i < tags.length; i++) labels[i] = tags[i].label;
+        int[] chosen = choices(form, labels, 2);
+        form.addView(ui.primary("Save", v -> {
             int mgdl = intOf(value);
             if (!Rules.validSugar(mgdl)) {
                 toast("Please enter a value from 20 to 600");
                 return;
             }
-            Rules.SugarTag tag = Rules.SugarTag.values()[when.getSelectedItemPosition()];
+            Rules.SugarTag tag = tags[chosen[0]];
             Db.get(this).addReading(Db.SUGAR, mgdl, 0, 0, tag.label);
             showResult(Rules.sugar(mgdl, tag, targets()));
-        });
+        }), ui.spaced(18));
     }
 
     private void showExercise() {
-        start("Exercise", false);
-        int week = 0;
-        for (Db.Reading r : Db.get(this).readings(Db.EXERCISE, weekAgo(), 500)) week += r.v1;
-        heading(week + " of " + Plan.EXERCISE_GOAL_MINUTES + " minutes in the last 7 days");
-        text("Some diabetes tablets can cause low sugar, so carry glucose with you. "
-                + "Ask your doctor before starting harder exercise. Stop for chest pain, "
-                + "fainting or unusual breathlessness, and call 112 if it is severe.");
-        List<String> types = new ArrayList<>();
-        Collections.addAll(types, "Walking", "Cycling", "Yoga", "Strength", "Other");
-        Spinner type = spinner(types);
-        EditText minutes = number("Minutes");
-        button("Save", v -> {
+        start("Exercise", null);
+        int week = weekMinutes();
+        LinearLayout progress = card();
+        progress.addView(ui.text(week + " of " + Plan.EXERCISE_GOAL_MINUTES + " minutes in the last 7 days",
+                20, R.color.text, true));
+        ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(Plan.EXERCISE_GOAL_MINUTES);
+        bar.setProgress(Math.min(week, Plan.EXERCISE_GOAL_MINUTES));
+        bar.setProgressTintList(ColorStateList.valueOf(ui.color(R.color.leaf)));
+        bar.setScaleY(2.5f);
+        progress.addView(bar, ui.spaced(12));
+
+        LinearLayout form = card();
+        form.addView(ui.text("What did you do?", 15, R.color.muted, true));
+        String[] types = {"Walking", "Cycling", "Yoga", "Strength", "Other"};
+        int[] chosen = choices(form, types, 3);
+        EditText minutes = number(form, "Time spent", "minutes");
+        form.addView(ui.primary("Save", v -> {
             int m = intOf(minutes);
             if (m < 1 || m > 600) {
                 toast("Please enter 1 to 600 minutes");
                 return;
             }
-            Db.get(this).addReading(Db.EXERCISE, m, 0, 0, type.getSelectedItem().toString());
+            Db.get(this).addReading(Db.EXERCISE, m, 0, 0, types[chosen[0]]);
             showExercise();
-        });
+        }), ui.spaced(18));
+
+        banner(page, "Some diabetes tablets can cause low sugar, so carry glucose with you. "
+                + "Ask your doctor before starting harder exercise. Stop for chest pain, "
+                + "fainting or unusual breathlessness, and call 112 if it is severe.",
+                R.color.warn, R.color.warn_bg);
     }
 
     private void showStress() {
-        start("Stress and breathing", false);
+        start("Stress and breathing", null);
         List<Integer> ratings = new ArrayList<>();
         for (Db.Reading r : Db.get(this).readings(Db.STRESS, weekAgo(), 500)) ratings.add(r.v1);
         if (Plan.stressStaysHigh(ratings)) {
-            warning("Stress has been high this week. Talking to your doctor or someone you trust can help.");
+            banner(page, "Stress has been high this week. Talking to your doctor or someone you trust can help.",
+                    R.color.danger, R.color.danger_bg);
         }
-        text("How stressed do you feel now?");
-        EditText note = field("What is on your mind? (optional)", InputType.TYPE_CLASS_TEXT);
-        String[] levels = {"1  Calm", "2  A little", "3  Moderate", "4  High", "5  Very high"};
+        LinearLayout check = card();
+        check.addView(ui.text("How stressed do you feel now?", 19, R.color.text, true));
+        EditText note = field(check, "Note (optional)", "What is on your mind?",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        String[] levels = {"Calm", "A little", "Moderate", "High", "Very high"};
+        int[] text = {R.color.leaf, R.color.leaf, R.color.amber, R.color.rose, R.color.rose};
+        int[] fill = {R.color.leaf_bg, R.color.leaf_bg, R.color.amber_bg, R.color.rose_bg, R.color.rose_bg};
         for (int i = 0; i < levels.length; i++) {
             int rating = i + 1;
-            button(levels[i], v -> {
+            LinearLayout row = ui.row();
+            row.setBackground(ui.touchable(ui.shape(fill[i], 16)));
+            row.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14));
+            row.addView(ui.text(rating + "   " + levels[i], 18, text[i], true));
+            row.setContentDescription("Stress " + rating + ", " + levels[i]);
+            row.setOnClickListener(v -> {
                 Db.get(this).addReading(Db.STRESS, rating, 0, 0, note.getText().toString().trim());
                 toast("Saved");
                 showStress();
             });
+            check.addView(row, ui.spaced(8));
         }
-        heading("One minute of slow breathing");
-        TextView guide = text("Sit comfortably and press Start.");
-        button("Start", v -> breathe(guide));
+
+        LinearLayout breathing = card();
+        breathing.setGravity(Gravity.CENTER_HORIZONTAL);
+        breathing.addView(ui.text("One minute of slow breathing", 19, R.color.text, true));
+        View circle = new View(this);
+        GradientDrawable round = ui.shape(R.color.violet_bg, 0);
+        round.setShape(GradientDrawable.OVAL);
+        round.setStroke(ui.dp(4), ui.color(R.color.violet));
+        circle.setBackground(round);
+        circle.setScaleX(0.55f);
+        circle.setScaleY(0.55f);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ui.dp(140), ui.dp(140));
+        size.topMargin = ui.dp(12);
+        breathing.addView(circle, size);
+        TextView guide = ui.text("Sit comfortably and press Start.", 17, R.color.muted, false);
+        guide.setGravity(Gravity.CENTER);
+        breathing.addView(guide, ui.spaced(8));
+        breathing.addView(ui.primary("Start", v -> breathe(guide, circle)), ui.spaced(12));
     }
 
-    private void breathe(TextView guide) {
+    private void breathe(TextView guide, View circle) {
         handler.removeCallbacksAndMessages(null);
         for (int round = 0; round < 6; round++) {
             long begin = round * 10_000L;
-            handler.postDelayed(() -> guide.setText("Breathe in slowly (4 seconds)"), begin);
-            handler.postDelayed(() -> guide.setText("Breathe out slowly (6 seconds)"), begin + 4_000);
+            handler.postDelayed(() -> {
+                guide.setText("Breathe in slowly (4 seconds)");
+                circle.animate().scaleX(1f).scaleY(1f).setDuration(4_000);
+            }, begin);
+            handler.postDelayed(() -> {
+                guide.setText("Breathe out slowly (6 seconds)");
+                circle.animate().scaleX(0.55f).scaleY(0.55f).setDuration(6_000);
+            }, begin + 4_000);
         }
         handler.postDelayed(() -> guide.setText("Done. Well done for taking the time."), 60_000);
     }
 
     private void showMedicines() {
-        start("My tablets", false);
+        start("My tablets", null);
         for (Db.Medicine m : Db.get(this).medicines()) {
+            LinearLayout item = card();
+            LinearLayout top = ui.row();
+            top.addView(ui.badge(R.drawable.ic_pill, R.color.blue, R.color.blue_bg));
+            LinearLayout about = ui.column();
+            about.setPadding(ui.dp(14), 0, 0, 0);
+            about.addView(ui.text(m.name, 19, R.color.text, true));
             StringBuilder times = new StringBuilder();
-            for (int t : m.times) times.append(Plan.formatTime(t)).append("  ");
-            heading(m.name);
-            text(times.toString().trim() + "\n" + m.perDose + " per dose"
-                    + (m.stock >= 0 ? ", " + m.stock + " left" : ""));
-            if (m.stock >= 0) button("Add refill", v -> refill(m));
-            button("Remove " + m.name, v -> confirm("Remove " + m.name + "?", () -> {
+            for (int t : m.times) times.append(times.length() > 0 ? ", " : "").append(Plan.formatTime(t));
+            about.addView(ui.text(times + "\n" + amount(m.perDose) + " per dose"
+                    + (m.stock >= 0 ? "  \u00B7  " + amount(m.stock) + " left" : ""), 15, R.color.muted, false));
+            top.addView(about);
+            item.addView(top);
+            if (m.stock >= 0) item.addView(ui.secondary("Add refill", v -> refill(m)), ui.spaced(12));
+            item.addView(ui.danger("Remove " + m.name, v -> confirm("Remove " + m.name + "?", () -> {
                 Reminders.cancelMedicine(this, m.id);
                 Db.get(this).deleteMedicine(m.id);
                 showMedicines();
-            }));
+            })), ui.spaced(8));
         }
-        heading("Add a tablet");
-        text("Copy the name and times exactly from the prescription.");
-        EditText name = field("Name and strength", InputType.TYPE_CLASS_TEXT);
-        EditText times = field("Times, 24-hour, e.g. 08:00, 20:00", InputType.TYPE_CLASS_TEXT);
-        EditText perDose = field("Tablets per dose, e.g. 1 or 0.5",
+        section("Add a tablet");
+        LinearLayout form = card();
+        banner(form, "Copy the name and times exactly from the prescription.", R.color.blue, R.color.blue_bg);
+        EditText name = field(form, "Name and strength", "Name on the strip", InputType.TYPE_CLASS_TEXT);
+        EditText times = field(form, "Times (24-hour)", "08:00, 20:00", InputType.TYPE_CLASS_TEXT);
+        EditText perDose = field(form, "Tablets per dose", "1 or 0.5",
                 InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        EditText stock = field("Tablets in hand (optional)",
+        EditText stock = field(form, "Tablets in hand (optional)", "For refill warnings",
                 InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        button("Save tablet", v -> {
+        form.addView(ui.primary("Save tablet", v -> {
             String n = name.getText().toString().trim();
             List<Integer> parsed = Plan.parseTimes(times.getText().toString());
             double dose = doubleOf(perDose);
@@ -270,94 +368,139 @@ public class MainActivity extends Activity {
             long id = Db.get(this).addMedicine(n, joined.toString(), dose, inHand);
             Reminders.scheduleMedicine(this, Db.get(this).medicine(id));
             showMedicines();
-        });
+        }), ui.spaced(18));
     }
 
     private void showTrends() {
-        start("Trends", false);
+        start("Trends", "Trends");
         Rules.Targets t = targets();
 
-        heading("Blood pressure, last 30 readings");
+        LinearLayout pressure = card();
+        pressure.addView(ui.text("Blood pressure", 19, R.color.text, true));
+        pressure.addView(ui.text("Last 30 readings", 14, R.color.muted, false));
         List<Db.Reading> bp = Db.get(this).readings(Db.BP, 0, 30);
         Collections.reverse(bp);
         if (bp.isEmpty()) {
-            text("No readings yet.");
+            pressure.addView(ui.text("No readings yet.", 16, R.color.muted, false), ui.spaced(12));
         } else {
             List<int[]> series = new ArrayList<>();
             series.add(bp.stream().mapToInt(r -> r.v1).toArray());
             series.add(bp.stream().mapToInt(r -> r.v2).toArray());
-            chart(new ChartView(this, series, new int[] {Color.rgb(176, 0, 32), Color.rgb(21, 101, 192)},
+            chart(pressure, new ChartView(this, series,
+                    new int[] {ui.color(R.color.rose), ui.color(R.color.blue)},
                     new int[] {t.sysBelow, t.diaBelow}));
-            text("Red: top number. Blue: bottom number. Dashed: targets.");
+            LinearLayout legend = ui.row();
+            legend.addView(ui.pill("Top number", R.color.rose, R.color.rose_bg));
+            TextView bottom = ui.pill("Bottom number", R.color.blue, R.color.blue_bg);
+            LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            gap.leftMargin = ui.dp(8);
+            legend.addView(bottom, gap);
+            pressure.addView(legend, ui.spaced(10));
+            pressure.addView(ui.text("Dashed lines are your targets.", 14, R.color.muted, false), ui.spaced(6));
         }
 
-        heading("Fasting sugar, last 30 readings");
+        LinearLayout sugarCard = card();
+        sugarCard.addView(ui.text("Fasting sugar", 19, R.color.text, true));
+        sugarCard.addView(ui.text("Last 30 readings, mg/dL", 14, R.color.muted, false));
         List<Db.Reading> fasting = new ArrayList<>();
         for (Db.Reading r : Db.get(this).readings(Db.SUGAR, 0, 500)) {
             if (Rules.SugarTag.FASTING.label.equals(r.label) && fasting.size() < 30) fasting.add(r);
         }
         Collections.reverse(fasting);
         if (fasting.isEmpty()) {
-            text("No fasting readings yet.");
+            sugarCard.addView(ui.text("No fasting readings yet.", 16, R.color.muted, false), ui.spaced(12));
         } else {
             List<int[]> series = new ArrayList<>();
             series.add(fasting.stream().mapToInt(r -> r.v1).toArray());
-            chart(new ChartView(this, series, new int[] {Color.rgb(46, 125, 50)},
+            chart(sugarCard, new ChartView(this, series, new int[] {ui.color(R.color.amber)},
                     new int[] {t.fastingMin, t.fastingMax}));
         }
-        button("Share report with doctor", v -> shareReport());
+        page.addView(ui.primary("Share report with doctor", v -> shareReport()), ui.spaced(16));
     }
 
     private void showHistory() {
-        start("History", false);
+        start("History", "History");
         List<Db.Reading> all = Db.get(this).readings(null, 0, 60);
-        if (all.isEmpty()) text("Nothing recorded yet.");
-        else text("Tap an entry to delete it if it is wrong.");
+        page.addView(ui.text(all.isEmpty() ? "Nothing recorded yet." : "Tap an entry to delete it if it is wrong.",
+                16, R.color.muted, false));
         for (Db.Reading r : all) {
-            button(describe(r), v -> confirm("Delete this entry?", () -> {
+            LinearLayout row = ui.row();
+            row.setBackground(ui.touchable(ui.shape(R.color.surface, 18)));
+            row.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
+            switch (r.kind) {
+                case Db.BP:
+                    row.addView(ui.badge(R.drawable.ic_app, R.color.rose, R.color.rose_bg));
+                    break;
+                case Db.SUGAR:
+                    row.addView(ui.badge(R.drawable.ic_drop, R.color.amber, R.color.amber_bg));
+                    break;
+                case Db.EXERCISE:
+                    row.addView(ui.badge(R.drawable.ic_walk, R.color.leaf, R.color.leaf_bg));
+                    break;
+                default:
+                    row.addView(ui.badge(R.drawable.ic_leaf, R.color.violet, R.color.violet_bg));
+            }
+            LinearLayout about = ui.column();
+            about.setPadding(ui.dp(14), 0, 0, 0);
+            about.addView(ui.text(summary(r), 17, R.color.text, true));
+            about.addView(ui.text(stamp(r.ts), 14, R.color.muted, false));
+            row.addView(about);
+            row.setOnClickListener(v -> confirm("Delete this entry?", () -> {
                 Db.get(this).deleteReading(r.id);
                 showHistory();
             }));
+            page.addView(row, ui.spaced(10));
         }
     }
 
     private void showSettings() {
-        start("Reminders and targets", false);
+        start("Settings", "Settings");
         if (!Reminders.canBeExact(this)) {
-            warning("Reminders may arrive late on this phone.");
-            button("Allow on-time reminders", v -> startActivity(new Intent(
-                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getPackageName()))));
+            banner(page, "Reminders may arrive late on this phone.", R.color.warn, R.color.warn_bg);
+            page.addView(ui.secondary("Allow on-time reminders", v -> startActivity(new Intent(
+                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getPackageName())))),
+                    ui.spaced(8));
         }
-        button("Allow notifications", v -> startActivity(
+        page.addView(ui.secondary("Allow notifications", v -> startActivity(
                 new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                        .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())));
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()))), ui.spaced(8));
 
-        heading("Daily reminders");
+        section("Daily reminders");
+        LinearLayout list = card();
         for (Reminders.Daily d : Reminders.Daily.values()) {
             String label = d == Reminders.Daily.BP_MORNING ? "Blood pressure, morning"
                     : d == Reminders.Daily.BP_EVENING ? "Blood pressure, evening" : d.title;
-            CheckBox on = new CheckBox(this);
+            Switch on = new Switch(this);
             on.setText(label);
-            on.setTextSize(18);
+            on.setTextSize(17);
+            on.setTextColor(ui.color(R.color.text));
             on.setChecked(Reminders.enabled(this, d));
             on.setOnCheckedChangeListener((b, checked) ->
                     Reminders.set(this, d, checked, Reminders.minute(this, d)));
-            page.addView(on);
+            list.addView(on, ui.spaced(12));
             int minute = Reminders.minute(this, d);
-            button("Time: " + Plan.formatTime(minute), v -> new TimePickerDialog(this, (picker, h, m) -> {
+            TextView when = ui.pill("Time " + Plan.formatTime(minute), R.color.primary, R.color.bg);
+            when.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10));
+            when.setOnClickListener(v -> new TimePickerDialog(this, (picker, h, m) -> {
                 Reminders.set(this, d, Reminders.enabled(this, d), h * 60 + m);
                 showSettings();
             }, minute / 60, minute % 60, true).show());
+            LinearLayout.LayoutParams small = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            small.topMargin = ui.dp(4);
+            list.addView(when, small);
         }
 
-        heading("Targets from your doctor");
+        section("Targets from your doctor");
         Rules.Targets t = targets();
-        EditText sys = labelled("Blood pressure: top number below", t.sysBelow);
-        EditText dia = labelled("Blood pressure: bottom number below", t.diaBelow);
-        EditText low = labelled("Sugar before food: from", t.fastingMin);
-        EditText high = labelled("Sugar before food: up to", t.fastingMax);
-        EditText after = labelled("Sugar 2 hours after food: below", t.afterMealBelow);
-        button("Save targets", v -> {
+        LinearLayout form = card();
+        EditText sys = labelled(form, "Blood pressure: top number below", t.sysBelow);
+        EditText dia = labelled(form, "Blood pressure: bottom number below", t.diaBelow);
+        EditText low = labelled(form, "Sugar before food: from", t.fastingMin);
+        EditText high = labelled(form, "Sugar before food: up to", t.fastingMax);
+        EditText after = labelled(form, "Sugar 2 hours after food: below", t.afterMealBelow);
+        form.addView(ui.primary("Save targets", v -> {
             Rules.Targets n = new Rules.Targets();
             n.sysBelow = intOf(sys);
             n.diaBelow = intOf(dia);
@@ -373,7 +516,7 @@ public class MainActivity extends Activity {
                     .putInt("fmin", n.fastingMin).putInt("fmax", n.fastingMax)
                     .putInt("after", n.afterMealBelow).apply();
             toast("Saved");
-        });
+        }), ui.spaced(18));
     }
 
     // ---------- Actions ----------
@@ -468,25 +611,20 @@ public class MainActivity extends Activity {
 
     // ---------- Helpers ----------
 
-    private static final class Calendarish {
-        final int minuteOfDay;
-        Calendarish() {
-            java.time.LocalTime now = java.time.LocalTime.now();
-            minuteOfDay = now.getHour() * 60 + now.getMinute();
-        }
+    private String describe(Db.Reading r) {
+        return stamp(r.ts) + "  " + summary(r);
     }
 
-    private String describe(Db.Reading r) {
-        String when = stamp(r.ts) + "  ";
+    private String summary(Db.Reading r) {
         switch (r.kind) {
             case Db.BP:
-                return when + "BP " + r.v1 + "/" + r.v2 + (r.v3 > 0 ? ", pulse " + r.v3 : "");
+                return "BP " + r.v1 + "/" + r.v2 + (r.v3 > 0 ? ", pulse " + r.v3 : "");
             case Db.SUGAR:
-                return when + "Sugar " + r.v1 + " (" + r.label + ")";
+                return "Sugar " + r.v1 + " (" + r.label + ")";
             case Db.EXERCISE:
-                return when + r.label + " " + r.v1 + " min";
+                return r.label + " " + r.v1 + " min";
             default:
-                return when + "Stress " + r.v1 + " of 5" + (r.label.isEmpty() ? "" : ": " + r.label);
+                return "Stress " + r.v1 + " of 5" + (r.label.isEmpty() ? "" : ": " + r.label);
         }
     }
 
@@ -513,17 +651,49 @@ public class MainActivity extends Activity {
         return System.currentTimeMillis() - 7 * DAY_MS;
     }
 
-    private void start(String title, boolean home) {
+    // ---------- Layout ----------
+
+    /** Builds the frame: a title bar for inner screens, scrolling content and, on main screens, tabs. */
+    private void start(String title, String tab) {
         handler.removeCallbacksAndMessages(null);
-        onHome = home;
+        onHome = title == null;
+        LinearLayout root = ui.column();
+        root.setBackgroundColor(ui.color(R.color.bg));
+
+        if (title != null) {
+            LinearLayout bar = ui.row();
+            bar.setPadding(ui.dp(8), ui.dp(8), ui.dp(16), ui.dp(4));
+            ImageView back = ui.icon(R.drawable.ic_back, R.color.text);
+            back.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12));
+            back.setContentDescription("Back");
+            back.setBackground(ui.touchable(ui.shape(R.color.bg, 24)));
+            back.setOnClickListener(v -> showHome());
+            bar.addView(back, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
+            TextView heading = ui.text(title, 22, R.color.text, true);
+            heading.setPadding(ui.dp(8), 0, 0, 0);
+            bar.addView(heading);
+            root.addView(bar, Ui.wide());
+        }
+
         ScrollView scroll = new ScrollView(this);
-        page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(16);
-        page.setPadding(pad, pad, pad, pad);
+        page = ui.column();
+        page.setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(24));
         scroll.addView(page);
+        root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+
+        if (tab != null) {
+            LinearLayout nav = ui.row();
+            nav.setBackgroundColor(ui.color(R.color.surface));
+            nav.setElevation(ui.dp(8));
+            navItem(nav, R.drawable.ic_home, "Home", tab, v -> showHome());
+            navItem(nav, R.drawable.ic_trend, "Trends", tab, v -> showTrends());
+            navItem(nav, R.drawable.ic_history, "History", tab, v -> showHistory());
+            navItem(nav, R.drawable.ic_tune, "Settings", tab, v -> showSettings());
+            root.addView(nav, Ui.wide());
+        }
+
         // Keep content clear of the status bar, navigation bar and keyboard.
-        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets i = insets.getInsets(
                         WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
@@ -531,75 +701,156 @@ public class MainActivity extends Activity {
             }
             return insets;
         });
-        setContentView(scroll);
-        TextView t = text(title);
-        t.setTextSize(28);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        if (!home) button("Back", v -> showHome());
+        setContentView(root);
     }
 
-    private TextView text(String s) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(18);
-        t.setPadding(0, dp(6), 0, dp(6));
-        page.addView(t);
-        return t;
+    private void navItem(LinearLayout nav, int drawable, String label, String current, View.OnClickListener action) {
+        boolean selected = label.equals(current);
+        int tint = selected ? R.color.primary : R.color.muted;
+        LinearLayout item = ui.column();
+        item.setGravity(Gravity.CENTER_HORIZONTAL);
+        item.setPadding(0, ui.dp(10), 0, ui.dp(8));
+        item.setBackground(ui.touchable(ui.shape(R.color.surface, 0)));
+        item.addView(ui.icon(drawable, tint), new LinearLayout.LayoutParams(ui.dp(26), ui.dp(26)));
+        TextView t = ui.text(label, 13, tint, selected);
+        t.setGravity(Gravity.CENTER);
+        item.addView(t, Ui.wide());
+        item.setContentDescription(label + " tab");
+        item.setSelected(selected);
+        item.setOnClickListener(action);
+        nav.addView(item, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
     }
 
-    private void heading(String s) {
-        TextView t = text(s);
-        t.setTextSize(22);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setPadding(0, dp(18), 0, dp(6));
+    private LinearLayout card() {
+        LinearLayout card = ui.card();
+        page.addView(card, ui.spaced(page.getChildCount() == 0 ? 0 : 12));
+        return card;
     }
 
-    private void warning(String s) {
-        text(s).setTextColor(Color.rgb(176, 0, 32));
+    private void section(String title) {
+        TextView t = ui.text(title, 20, R.color.text, true);
+        t.setPadding(ui.dp(4), 0, 0, 0);
+        page.addView(t, ui.spaced(22));
     }
 
-    private void button(String label, View.OnClickListener action) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setTextSize(18);
-        b.setMinHeight(dp(56));
-        b.setOnClickListener(action);
-        page.addView(b);
+    private void banner(LinearLayout parent, String message, int textRes, int fillRes) {
+        TextView t = ui.text(message, 15, textRes, false);
+        t.setBackground(ui.shape(fillRes, 14));
+        t.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
+        parent.addView(t, ui.spaced(parent.getChildCount() == 0 ? 0 : 10));
     }
 
-    private EditText field(String hint, int inputType) {
+    private void tile(LinearLayout row, int drawable, int tintRes, int fillRes, String label, String detail,
+                      View.OnClickListener action) {
+        LinearLayout tile = ui.card();
+        tile.setBackground(ui.touchable(ui.shape(R.color.surface, 20)));
+        tile.addView(ui.badge(drawable, tintRes, fillRes));
+        tile.addView(ui.text(label, 17, R.color.text, true), ui.spaced(12));
+        tile.addView(ui.text(detail, 14, R.color.muted, false), ui.spaced(2));
+        tile.setOnClickListener(action);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1);
+        if (row.getChildCount() > 0) p.leftMargin = ui.dp(12);
+        row.addView(tile, p);
+    }
+
+    private View doseRow(Db.Medicine m, long day, int minute, String state) {
+        LinearLayout row = ui.row();
+        row.setBackground(ui.touchable(ui.shape(R.color.surface, 12)));
+        row.setPadding(0, ui.dp(10), 0, ui.dp(10));
+        LinearLayout about = ui.column();
+        about.addView(ui.text(m.name, 17, R.color.text, true));
+        about.addView(ui.text(Plan.formatTime(minute), 14, R.color.muted, false));
+        row.addView(about, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        int text = state.equals("taken") ? R.color.ok : state.equals("due") ? R.color.danger
+                : state.equals("skipped") ? R.color.warn : R.color.muted;
+        int fill = state.equals("taken") ? R.color.ok_bg : state.equals("due") ? R.color.danger_bg
+                : state.equals("skipped") ? R.color.warn_bg : R.color.bg;
+        String shown = state.substring(0, 1).toUpperCase(Locale.ROOT) + state.substring(1);
+        row.addView(ui.pill(shown, text, fill));
+        row.setContentDescription(Plan.formatTime(minute) + " " + m.name + ", " + state);
+        row.setOnClickListener(v -> markDose(m, day, minute));
+        return row;
+    }
+
+    /** A grid of options where exactly one is selected. Returns a holder for the chosen index. */
+    private int[] choices(LinearLayout parent, String[] labels, int columns) {
+        int[] chosen = {0};
+        TextView[] options = new TextView[labels.length];
+        LinearLayout row = null;
+        for (int i = 0; i < labels.length; i++) {
+            if (i % columns == 0) {
+                row = ui.row();
+                parent.addView(row, ui.spaced(8));
+            }
+            int index = i;
+            TextView option = ui.text(labels[i], 16, R.color.text, true);
+            option.setGravity(Gravity.CENTER);
+            option.setPadding(ui.dp(8), ui.dp(12), ui.dp(8), ui.dp(12));
+            option.setMinHeight(ui.dp(52));
+            option.setOnClickListener(v -> {
+                chosen[0] = index;
+                paint(options, index);
+            });
+            options[i] = option;
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1);
+            if (i % columns > 0) p.leftMargin = ui.dp(8);
+            row.addView(option, p);
+        }
+        paint(options, 0);
+        return chosen;
+    }
+
+    private void paint(TextView[] options, int selected) {
+        for (int i = 0; i < options.length; i++) {
+            boolean on = i == selected;
+            options[i].setSelected(on);
+            options[i].setTextColor(ui.color(on ? R.color.on_primary : R.color.text));
+            options[i].setBackground(ui.touchable(on ? ui.shape(R.color.primary, 14)
+                    : ui.outlined(R.color.surface, R.color.line, 14)));
+        }
+    }
+
+    /** A boxed input with its label above. The label is also the tag, so tests can find it. */
+    private EditText field(LinearLayout parent, String label, String hint, int inputType) {
+        parent.addView(ui.text(label, 15, R.color.muted, true), ui.spaced(14));
         EditText e = new EditText(this);
         e.setHint(hint);
         e.setInputType(inputType);
         e.setTextSize(20);
-        page.addView(e);
+        e.setTextColor(ui.color(R.color.text));
+        e.setHintTextColor(ui.color(R.color.muted));
+        e.setBackground(ui.outlined(R.color.bg, R.color.line, 14));
+        e.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
+        e.setTag(label);
+        e.setContentDescription(label);
+        parent.addView(e, ui.spaced(6));
         return e;
     }
 
-    private EditText number(String hint) {
-        return field(hint, InputType.TYPE_CLASS_NUMBER);
+    private EditText number(LinearLayout parent, String label, String hint) {
+        return field(parent, label, hint, InputType.TYPE_CLASS_NUMBER);
     }
 
-    private EditText labelled(String label, int value) {
-        text(label);
-        EditText e = number(label);
+    private EditText labelled(LinearLayout parent, String label, int value) {
+        EditText e = number(parent, label, "");
         e.setText(String.valueOf(value));
         return e;
     }
 
-    private Spinner spinner(List<String> items) {
-        Spinner s = new Spinner(this);
-        ArrayAdapter<String> a = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
-        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        s.setAdapter(a);
-        s.setMinimumHeight(dp(56));
-        page.addView(s);
-        return s;
+    private void chart(LinearLayout parent, ChartView view) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(200));
+        p.topMargin = ui.dp(12);
+        parent.addView(view, p);
     }
 
-    private void chart(ChartView view) {
-        page.addView(view, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220)));
+    private int weekMinutes() {
+        int total = 0;
+        for (Db.Reading r : Db.get(this).readings(Db.EXERCISE, weekAgo(), 500)) total += r.v1;
+        return total;
+    }
+
+    private static String amount(double value) {
+        return value == Math.rint(value) ? String.valueOf((long) value) : String.valueOf(value);
     }
 
     private void confirm(String question, Runnable yes) {
@@ -612,10 +863,6 @@ public class MainActivity extends Activity {
 
     private void toast(String s) {
         Toast.makeText(this, s, Toast.LENGTH_LONG).show();
-    }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     private static int intOf(EditText e) {

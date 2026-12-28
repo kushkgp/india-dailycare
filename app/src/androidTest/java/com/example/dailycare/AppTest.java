@@ -6,12 +6,12 @@ import static androidx.test.espresso.action.ViewActions.replaceText;
 import static androidx.test.espresso.action.ViewActions.scrollTo;
 import static androidx.test.espresso.assertion.ViewAssertions.matches;
 import static androidx.test.espresso.matcher.RootMatchers.isDialog;
-import static androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom;
 import static androidx.test.espresso.matcher.ViewMatchers.isDisplayed;
-import static androidx.test.espresso.matcher.ViewMatchers.withHint;
+import static androidx.test.espresso.matcher.ViewMatchers.withContentDescription;
+import static androidx.test.espresso.matcher.ViewMatchers.withTagValue;
 import static androidx.test.espresso.matcher.ViewMatchers.withText;
-import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.equalTo;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 
@@ -24,7 +24,6 @@ import android.graphics.Bitmap;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.service.notification.StatusBarNotification;
-import android.widget.Button;
 
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -104,7 +103,7 @@ public class AppTest {
     public void lowSugarOffersRecheck() {
         launch();
         tap("Sugar");
-        type("Sugar in mg/dL", "65");
+        type("Sugar reading", "65");
         tap("Save");
         dialogShows("Low sugar");
         dialogShows("Remind me in 15 min");
@@ -116,7 +115,7 @@ public class AppTest {
     public void exerciseAddsToWeek() {
         launch();
         tap("Exercise");
-        type("Minutes", "30");
+        type("Time spent", "30");
         tap("Save");
         onView(withText("30 of 150 minutes in the last 7 days")).check(matches(isDisplayed()));
     }
@@ -125,11 +124,11 @@ public class AppTest {
     public void repeatedHighStressSuggestsSupport() {
         launch();
         tap("Stress and breathing");
-        for (int i = 0; i < 3; i++) tap("4  High");
+        for (int i = 0; i < 3; i++) press("Stress 4, High");
         onView(withText(containsString("Stress has been high"))).check(matches(isDisplayed()));
         shot("4-stress");
         tap("Start");
-        tap("Back");
+        back();
         onView(withText("Daily Care")).check(matches(isDisplayed()));
     }
 
@@ -138,14 +137,14 @@ public class AppTest {
         launch();
         tap("My tablets");
         type("Name and strength", "Metformin 500");
-        type("Times, 24-hour, e.g. 08:00, 20:00", "00:00");
-        type("Tablets per dose, e.g. 1 or 0.5", "1");
+        type("Times (24-hour)", "00:00");
+        type("Tablets per dose", "1");
         type("Tablets in hand (optional)", "6");
         tap("Save tablet");
-        tap("Back");
-        tap("00:00  Metformin 500  (DUE)");
+        back();
+        press("00:00 Metformin 500, due");
         dialogButton("Taken");
-        onView(withText("00:00  Metformin 500  (taken)")).perform(scrollTo()).check(matches(isDisplayed()));
+        onView(withContentDescription("00:00 Metformin 500, taken")).perform(scrollTo()).check(matches(isDisplayed()));
         onView(withText(containsString("5 days of tablets left"))).perform(scrollTo())
                 .check(matches(isDisplayed()));
         shot("5-tablet-taken");
@@ -157,17 +156,44 @@ public class AppTest {
         Db.get(context).addReading(Db.BP, 128, 80, 70, "");
         Db.get(context).addReading(Db.SUGAR, 110, 0, 0, "Fasting");
         launch();
-        tap("Trends and doctor report");
+        tab("Trends");
         shot("6-trends");
-        tap("Back");
-        tap("History");
+        back();
+        tab("History");
         shot("7-history");
-        tap("Back");
-        tap("Reminders and targets");
+        back();
+        tab("Settings");
         shot("8-settings");
         tap("Save targets");
-        tap("Back");
+        back();
         onView(withText("Daily Care")).check(matches(isDisplayed()));
+    }
+
+    @Test
+    public void picturesOfEntryScreensAndDarkMode() throws Exception {
+        Db.get(context).addReading(Db.BP, 128, 78, 72, "");
+        Db.get(context).addReading(Db.SUGAR, 112, 0, 0, "Fasting");
+        Db.get(context).addMedicine("Metformin 500", "08:00,20:00", 1, 30);
+        launch();
+        tap("Blood pressure");
+        shot("9-enter-bp");
+        back();
+        tap("Sugar");
+        shot("10-enter-sugar");
+        back();
+        tap("Exercise");
+        shot("11-exercise");
+        back();
+        tap("My tablets");
+        shot("12-my-tablets");
+        scenario.close();
+        shell("cmd uimode night yes");
+        try {
+            launch();
+            shot("13-home-dark");
+        } finally {
+            shell("cmd uimode night no");
+        }
     }
 
     /** Waits for a real alarm, then presses the Taken button on the notification. */
@@ -209,11 +235,23 @@ public class AppTest {
     }
 
     private void tap(String label) {
-        onView(allOf(isAssignableFrom(Button.class), withText(label))).perform(scrollTo(), click());
+        onView(withText(label)).perform(scrollTo(), click());
     }
 
-    private void type(String hint, String value) {
-        onView(withHint(hint)).perform(scrollTo(), replaceText(value));
+    private void press(String description) {
+        onView(withContentDescription(description)).perform(scrollTo(), click());
+    }
+
+    private void back() {
+        onView(withContentDescription("Back")).perform(click());
+    }
+
+    private void tab(String name) {
+        onView(withContentDescription(name + " tab")).perform(click());
+    }
+
+    private void type(String label, String value) {
+        onView(withTagValue(equalTo((Object) label))).perform(scrollTo(), replaceText(value));
     }
 
     private void saveBp(String top, String bottom) {
