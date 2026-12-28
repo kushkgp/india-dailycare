@@ -819,7 +819,7 @@ public class MainActivity extends Activity {
             }), ui.spaced(8));
         }
 
-        section(Drive.enabled(this) ? "Change folder" : "Connect");
+        section(Drive.enabled(this) ? "Change folder" : "Set up");
         LinearLayout form = card();
         banner(form, "Your health records will be copied to your Google Drive. The script address and "
                 + "key together give access to them, so do not share either one. The setup steps are "
