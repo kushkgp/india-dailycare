@@ -30,7 +30,9 @@ public final class Reminders {
         BP_EVENING(3, "Check blood pressure", "Take two readings before bed.", 21 * 60),
         SUGAR(4, "Check sugar", "Check on the days your doctor advised.", 7 * 60),
         EXERCISE(5, "Time to move", "A walk counts. Keep glucose with you.", 18 * 60),
-        STRESS(6, "Stress check-in", "How was today? Take a minute to breathe.", 20 * 60);
+        STRESS(6, "Stress check-in", "How was today? Take a minute to breathe.", 20 * 60),
+        CHECKUP(7, "Health check-up", "", 10 * 60),
+        WEEKLY(8, "Your weekly summary", "See how this week went in Progress.", 19 * 60);
 
         final int code;
         final String title;

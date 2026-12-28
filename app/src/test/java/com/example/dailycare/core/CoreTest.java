@@ -108,4 +108,55 @@ public class CoreTest {
         assertEquals(Tips.ALL[0], Tips.forDay(Tips.ALL.length));
         assertEquals(Tips.ALL[Tips.ALL.length - 1], Tips.forDay(-1));
     }
+
+    private static java.util.List<int[]> list(int[]... readings) {
+        return Arrays.asList(readings);
+    }
+
+    @Test public void weeklyBpStatus() {
+        int[] good = {120, 75};
+        int[] high = {135, 85};
+        assertEquals(Progress.Status.NOT_ENOUGH, Progress.bpStatus(list(good, good), t));
+        assertEquals(Progress.Status.ON_TRACK, Progress.bpStatus(list(good, good, good), t));
+        assertEquals(Progress.Status.WATCH, Progress.bpStatus(list(high, high, high), t));
+        assertEquals(Progress.Status.DOCTOR, Progress.bpStatus(list(new int[] {185, 100}), t));
+        int[] stageTwo = {145, 92};
+        assertEquals(Progress.Status.DOCTOR, Progress.bpStatus(list(stageTwo, stageTwo, stageTwo), t));
+    }
+
+    @Test public void weeklySugarStatus() {
+        int[] good = {110, 0};
+        int[] high = {160, 0};
+        assertEquals(Progress.Status.DOCTOR, Progress.sugarStatus(list(new int[] {65, 0}), t));
+        assertEquals(Progress.Status.NOT_ENOUGH, Progress.sugarStatus(list(good), t));
+        assertEquals(Progress.Status.ON_TRACK, Progress.sugarStatus(list(good, good, good), t));
+        assertEquals(Progress.Status.WATCH, Progress.sugarStatus(list(good, good, high), t));
+        assertEquals(Progress.Status.DOCTOR, Progress.sugarStatus(list(good, high, high), t));
+    }
+
+    @Test public void dosesBeforeTheTabletWasAddedAreNotMissed() {
+        long day = java.time.LocalDate.of(2026, 12, 28).toEpochDay();
+        // Added at 14:00; at 21:00 only the 20:00 dose has come due.
+        int[] tally = Progress.doses(at(28, 14, 0), Arrays.asList(480, 1200), day - 6, day,
+                at(28, 21, 0), zone, (d, m) -> -1);
+        assertEquals(0, tally[0]);
+        assertEquals(1, tally[1]);
+        // A morning dose that was recorded anyway still counts.
+        tally = Progress.doses(at(28, 14, 0), Arrays.asList(480, 1200), day, day,
+                at(28, 21, 0), zone, (d, m) -> m == 480 ? 1 : -1);
+        assertEquals(1, tally[0]);
+        assertEquals(2, tally[1]);
+        assertEquals(Progress.Status.NOT_ENOUGH, Progress.tabletStatus(0, 0));
+        assertEquals(Progress.Status.WATCH, Progress.tabletStatus(8, 10));
+    }
+
+    @Test public void checkupDates() {
+        long last = java.time.LocalDate.of(2026, 8, 31).toEpochDay();
+        assertEquals(java.time.LocalDate.of(2027, 2, 28).toEpochDay(), Progress.dueDay(last, 6));
+        assertTrue(Progress.shouldRemind(30));
+        assertTrue(Progress.shouldRemind(0));
+        assertTrue(Progress.shouldRemind(-14));
+        assertFalse(Progress.shouldRemind(-1));
+        assertFalse(Progress.shouldRemind(100));
+    }
 }

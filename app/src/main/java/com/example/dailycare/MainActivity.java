@@ -3,6 +3,7 @@ package com.example.dailycare;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DatePickerDialog;
 import android.app.TimePickerDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -31,6 +32,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.example.dailycare.core.Plan;
+import com.example.dailycare.core.Progress;
 import com.example.dailycare.core.Rules;
 import com.example.dailycare.core.Tips;
 
@@ -106,7 +108,13 @@ public class MainActivity extends Activity {
         java.time.LocalTime time = java.time.LocalTime.now();
         String greeting = time.getHour() < 12 ? "Good morning"
                 : time.getHour() < 17 ? "Good afternoon" : "Good evening";
-        page.addView(ui.text("Daily Care", 28, R.color.text, true));
+        LinearLayout header = ui.row();
+        header.addView(ui.text("Daily Care", 28, R.color.text, true),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        android.widget.Button sos = ui.danger("Call 112", v -> call112());
+        sos.setContentDescription("Emergency: call 112");
+        header.addView(sos);
+        page.addView(header, Ui.wide());
         page.addView(ui.text(greeting + "  \u00B7  "
                 + new SimpleDateFormat("EEEE, d MMM", Locale.getDefault()).format(new Date()),
                 16, R.color.muted, false));
@@ -129,6 +137,8 @@ public class MainActivity extends Activity {
         tip.setTextColor(0xFFFFFFFF);
         hero.addView(tip, ui.spaced(8));
         page.addView(hero, ui.spaced(16));
+
+        todayChecklist(today);
 
         section("Today's tablets");
         List<Db.Medicine> meds = Db.get(this).medicines();
@@ -165,17 +175,10 @@ public class MainActivity extends Activity {
                 stress.isEmpty() ? "Check in" : "Last " + stress.get(0).v1 + " of 5", v -> showStress());
         page.addView(second, ui.spaced(12));
 
-        LinearLayout manage = ui.row();
-        manage.setBackground(ui.touchable(ui.shape(R.color.surface, 20)));
-        manage.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14));
-        manage.addView(ui.badge(R.drawable.ic_pill, R.color.blue, R.color.blue_bg));
-        TextView manageText = ui.text("My tablets", 18, R.color.text, true);
-        manageText.setPadding(ui.dp(14), 0, 0, 0);
-        manage.addView(manageText);
-        manage.setOnClickListener(v -> showMedicines());
-        page.addView(manage, ui.spaced(12));
-
-        page.addView(ui.danger("Emergency: call 112", v -> call112()), ui.spaced(20));
+        menuRow(R.drawable.ic_pill, R.color.blue, R.color.blue_bg, "My tablets",
+                "Add, refill or remove", v -> showMedicines());
+        menuRow(R.drawable.ic_history, R.color.violet, R.color.violet_bg, "Check-ups",
+                checkupLine(today), v -> showCheckups());
     }
 
     private void showBp() {
@@ -226,12 +229,7 @@ public class MainActivity extends Activity {
         LinearLayout progress = card();
         progress.addView(ui.text(week + " of " + Plan.EXERCISE_GOAL_MINUTES + " minutes in the last 7 days",
                 20, R.color.text, true));
-        ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        bar.setMax(Plan.EXERCISE_GOAL_MINUTES);
-        bar.setProgress(Math.min(week, Plan.EXERCISE_GOAL_MINUTES));
-        bar.setProgressTintList(ColorStateList.valueOf(ui.color(R.color.leaf)));
-        bar.setScaleY(2.5f);
-        progress.addView(bar, ui.spaced(12));
+        progress.addView(progressBar(week, Plan.EXERCISE_GOAL_MINUTES, R.color.leaf), ui.spaced(12));
 
         LinearLayout form = card();
         form.addView(ui.text("What did you do?", 15, R.color.muted, true));
@@ -372,8 +370,10 @@ public class MainActivity extends Activity {
     }
 
     private void showTrends() {
-        start("Trends", "Trends");
+        start("Progress", "Progress");
         Rules.Targets t = targets();
+        weekSummary(t);
+        section("Trends");
 
         LinearLayout pressure = card();
         pressure.addView(ui.text("Blood pressure", 19, R.color.text, true));
@@ -470,7 +470,9 @@ public class MainActivity extends Activity {
         LinearLayout list = card();
         for (Reminders.Daily d : Reminders.Daily.values()) {
             String label = d == Reminders.Daily.BP_MORNING ? "Blood pressure, morning"
-                    : d == Reminders.Daily.BP_EVENING ? "Blood pressure, evening" : d.title;
+                    : d == Reminders.Daily.BP_EVENING ? "Blood pressure, evening"
+                    : d == Reminders.Daily.CHECKUP ? "Check-up reminders"
+                    : d == Reminders.Daily.WEEKLY ? "Weekly summary (Sundays)" : d.title;
             Switch on = new Switch(this);
             on.setText(label);
             on.setTextSize(17);
@@ -517,6 +519,267 @@ public class MainActivity extends Activity {
                     .putInt("after", n.afterMealBelow).apply();
             toast("Saved");
         }), ui.spaced(18));
+    }
+
+    // ---------- Today, this week, check-ups ----------
+
+    private void todayChecklist(long today) {
+        long since = System.currentTimeMillis() - 2 * DAY_MS;
+        boolean morning = false;
+        boolean evening = false;
+        boolean sugar = false;
+        boolean exercise = false;
+        boolean stress = false;
+        for (Db.Reading r : Db.get(this).readings(null, since, 500)) {
+            java.time.ZonedDateTime at = java.time.Instant.ofEpochMilli(r.ts).atZone(ZoneId.systemDefault());
+            if (at.toLocalDate().toEpochDay() != today) continue;
+            if (Db.BP.equals(r.kind)) {
+                morning |= at.getHour() < 12;
+                evening |= at.getHour() >= 17;
+            }
+            sugar |= Db.SUGAR.equals(r.kind);
+            exercise |= Db.EXERCISE.equals(r.kind);
+            stress |= Db.STRESS.equals(r.kind);
+        }
+
+        // Items follow the reminder switches, so people only see what they have to do.
+        List<String> labels = new ArrayList<>();
+        List<Boolean> done = new ArrayList<>();
+        List<View.OnClickListener> actions = new ArrayList<>();
+        int doses = 0;
+        int taken = 0;
+        for (Db.Medicine m : Db.get(this).medicines()) {
+            for (int minute : m.times) {
+                doses++;
+                if (Db.get(this).dose(m.id, today, minute) == 1) taken++;
+            }
+        }
+        if (doses > 0) {
+            labels.add("Tablets: " + taken + " of " + doses + " taken");
+            done.add(taken == doses);
+            actions.add(null);
+        }
+        Reminders.Daily[] items = {Reminders.Daily.BP_MORNING, Reminders.Daily.BP_EVENING,
+                Reminders.Daily.SUGAR, Reminders.Daily.EXERCISE, Reminders.Daily.STRESS};
+        String[] names = {"Morning blood pressure", "Evening blood pressure", "Sugar check",
+                "Walk or exercise", "Stress check-in"};
+        boolean[] finished = {morning, evening, sugar, exercise, stress};
+        View.OnClickListener[] open = {v -> showBp(), v -> showBp(), v -> showSugar(),
+                v -> showExercise(), v -> showStress()};
+        for (int i = 0; i < items.length; i++) {
+            if (!Reminders.enabled(this, items[i])) continue;
+            labels.add(names[i]);
+            done.add(finished[i]);
+            actions.add(open[i]);
+        }
+
+        section("Today");
+        LinearLayout list = card();
+        if (labels.isEmpty()) {
+            list.addView(ui.text("All reminders are switched off.", 16, R.color.muted, false));
+            return;
+        }
+        int count = Collections.frequency(done, Boolean.TRUE);
+        list.addView(ui.text(count + " of " + labels.size() + " done", 18, R.color.text, true));
+        list.addView(progressBar(count, labels.size(), R.color.primary), ui.spaced(8));
+        for (int i = 0; i < labels.size(); i++) {
+            boolean ticked = done.get(i);
+            LinearLayout row = ui.row();
+            row.setPadding(0, ui.dp(10), 0, ui.dp(10));
+            TextView mark = ui.text(ticked ? "\u2713" : "", 16, R.color.ok, true);
+            mark.setGravity(Gravity.CENTER);
+            GradientDrawable circle = ticked ? ui.shape(R.color.ok_bg, 0)
+                    : ui.outlined(R.color.surface, R.color.muted, 0);
+            circle.setShape(GradientDrawable.OVAL);
+            mark.setBackground(circle);
+            row.addView(mark, new LinearLayout.LayoutParams(ui.dp(28), ui.dp(28)));
+            TextView label = ui.text(labels.get(i), 17, ticked ? R.color.muted : R.color.text, false);
+            label.setPadding(ui.dp(12), 0, 0, 0);
+            row.addView(label);
+            row.setContentDescription(labels.get(i) + (ticked ? ", done" : ", to do"));
+            if (actions.get(i) != null) {
+                row.setBackground(ui.touchable(ui.shape(R.color.surface, 12)));
+                row.setOnClickListener(actions.get(i));
+            }
+            list.addView(row, Ui.wide());
+        }
+    }
+
+    private void weekSummary(Rules.Targets t) {
+        ZoneId zone = ZoneId.systemDefault();
+        long today = today();
+        long now = System.currentTimeMillis();
+        // Index 0 is the last 7 days, index 1 the 7 days before them.
+        List<List<int[]>> bp = new ArrayList<>();
+        List<List<int[]>> sugar = new ArrayList<>();
+        int[] minutes = new int[2];
+        for (int i = 0; i < 2; i++) {
+            bp.add(new ArrayList<>());
+            sugar.add(new ArrayList<>());
+        }
+        for (Db.Reading r : Db.get(this).readings(null, now - 15 * DAY_MS, 3000)) {
+            long age = today - Plan.epochDay(r.ts, zone);
+            if (age < 0 || age > 13) continue;
+            int week = age < 7 ? 0 : 1;
+            if (Db.BP.equals(r.kind)) bp.get(week).add(new int[] {r.v1, r.v2});
+            if (Db.EXERCISE.equals(r.kind)) minutes[week] += r.v1;
+            if (Db.SUGAR.equals(r.kind)) {
+                for (Rules.SugarTag tag : Rules.SugarTag.values()) {
+                    if (tag.label.equals(r.label)) sugar.get(week).add(new int[] {r.v1, tag.ordinal()});
+                }
+            }
+        }
+        int taken = 0;
+        int expected = 0;
+        for (Db.Medicine m : Db.get(this).medicines()) {
+            int[] tally = Progress.doses(m.added, m.times, today - 6, today, now, zone,
+                    (day, minute) -> Db.get(this).dose(m.id, day, minute));
+            taken += tally[0];
+            expected += tally[1];
+        }
+
+        section("This week");
+        int[] average = Progress.averageBp(bp.get(0));
+        int[] before = Progress.averageBp(bp.get(1));
+        String detail = average == null ? "No readings in the last 7 days."
+                : "Average " + average[0] + "/" + average[1] + " from " + count(bp.get(0).size(), "reading")
+                        + "\n" + Progress.bpInTarget(bp.get(0), t) + " of " + bp.get(0).size() + " in target";
+        if (before != null) detail += "\nWeek before: " + before[0] + "/" + before[1];
+        statusCard("Blood pressure", Progress.bpStatus(bp.get(0), t), detail);
+
+        detail = sugar.get(0).isEmpty() ? "No readings in the last 7 days."
+                : Progress.sugarInTarget(sugar.get(0), t) + " of " + count(sugar.get(0).size(), "reading")
+                        + " in target";
+        Integer fasting = averageFasting(sugar.get(0));
+        if (fasting != null) detail += "\nAverage fasting " + fasting + " mg/dL";
+        Integer fastingBefore = averageFasting(sugar.get(1));
+        if (fastingBefore != null) detail += "\nWeek before: fasting " + fastingBefore;
+        statusCard("Sugar", Progress.sugarStatus(sugar.get(0), t), detail);
+
+        statusCard("Tablets", Progress.tabletStatus(taken, expected),
+                expected == 0 ? "No doses were due yet." : taken + " of " + count(expected, "dose") + " taken");
+        statusCard("Exercise", Progress.exerciseStatus(minutes[0]), minutes[0] + " of "
+                + Plan.EXERCISE_GOAL_MINUTES + " minutes\nWeek before: " + minutes[1] + " minutes");
+        page.addView(ui.text("This is a guide from what you recorded, not a diagnosis.", 14,
+                R.color.muted, false), ui.spaced(8));
+    }
+
+    private static Integer averageFasting(List<int[]> readings) {
+        int sum = 0;
+        int n = 0;
+        for (int[] r : readings) {
+            if (r[1] == Rules.SugarTag.FASTING.ordinal()) {
+                sum += r[0];
+                n++;
+            }
+        }
+        return n == 0 ? null : Math.round((float) sum / n);
+    }
+
+    private static String count(int n, String noun) {
+        return n + " " + noun + (n == 1 ? "" : "s");
+    }
+
+    private void statusCard(String title, Progress.Status status, String detail) {
+        LinearLayout card = card();
+        LinearLayout top = ui.row();
+        top.addView(ui.text(title, 18, R.color.text, true),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        int text = status == Progress.Status.ON_TRACK ? R.color.ok : status == Progress.Status.WATCH
+                ? R.color.warn : status == Progress.Status.DOCTOR ? R.color.danger : R.color.muted;
+        int fill = status == Progress.Status.ON_TRACK ? R.color.ok_bg : status == Progress.Status.WATCH
+                ? R.color.warn_bg : status == Progress.Status.DOCTOR ? R.color.danger_bg : R.color.bg;
+        TextView pill = ui.pill(status.label, text, fill);
+        pill.setContentDescription(title + ": " + status.label);
+        top.addView(pill);
+        card.addView(top, Ui.wide());
+        card.addView(ui.text(detail, 15, R.color.muted, false), ui.spaced(6));
+    }
+
+    private String checkupLine(long today) {
+        int overdue = 0;
+        int soon = 0;
+        int missing = 0;
+        for (Progress.Check check : Progress.Check.values()) {
+            long last = Checkups.last(this, check);
+            if (last < 0) {
+                missing++;
+                continue;
+            }
+            long left = Progress.dueDay(last, Checkups.months(this, check)) - today;
+            if (left < 0) overdue++;
+            else if (left <= 30) soon++;
+        }
+        if (overdue > 0) return overdue + " overdue";
+        if (soon > 0) return soon + " due within a month";
+        if (missing > 0) return "Add dates for " + count(missing, "check-up");
+        return "All up to date";
+    }
+
+    private void showCheckups() {
+        start("Check-ups", null);
+        long today = today();
+        banner(page, "Usual gaps are shown. Your doctor may advise a different one.",
+                R.color.blue, R.color.blue_bg);
+        for (Progress.Check check : Progress.Check.values()) {
+            long last = Checkups.last(this, check);
+            int months = Checkups.months(this, check);
+            LinearLayout item = card();
+            item.addView(ui.text(check.label, 18, R.color.text, true));
+            String state = "No date yet";
+            String detail = "Add the date it was last done.";
+            int text = R.color.muted;
+            int fill = R.color.bg;
+            if (last >= 0) {
+                long due = Progress.dueDay(last, months);
+                boolean overdue = due < today;
+                boolean soon = !overdue && due - today <= 30;
+                state = overdue ? "Overdue" : soon ? "Due soon" : "Up to date";
+                text = overdue ? R.color.danger : soon ? R.color.warn : R.color.ok;
+                fill = overdue ? R.color.danger_bg : soon ? R.color.warn_bg : R.color.ok_bg;
+                detail = "Last done " + date(last) + "\nNext by " + date(due);
+            }
+            TextView pill = ui.pill(state, text, fill);
+            pill.setContentDescription(check.label + ": " + state);
+            item.addView(pill, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            item.addView(ui.text(detail, 15, R.color.muted, false), ui.spaced(8));
+            android.widget.Button mark = ui.secondary("Set date done", v -> pickDate(check));
+            mark.setContentDescription("Set date done: " + check.label);
+            item.addView(mark, ui.spaced(10));
+            android.widget.Button gap = ui.secondary("Every " + months + " months", v -> pickGap(check));
+            gap.setContentDescription("Change gap: " + check.label);
+            item.addView(gap, ui.spaced(8));
+        }
+    }
+
+    private void pickDate(Progress.Check check) {
+        long last = Checkups.last(this, check);
+        java.time.LocalDate shown = last < 0 ? java.time.LocalDate.now() : java.time.LocalDate.ofEpochDay(last);
+        DatePickerDialog picker = new DatePickerDialog(this, (view, year, month, day) -> {
+            Checkups.setLast(this, check, java.time.LocalDate.of(year, month + 1, day).toEpochDay());
+            showCheckups();
+        }, shown.getYear(), shown.getMonthValue() - 1, shown.getDayOfMonth());
+        picker.getDatePicker().setMaxDate(System.currentTimeMillis());
+        picker.show();
+    }
+
+    private void pickGap(Progress.Check check) {
+        int[] months = {3, 6, 12, 24};
+        String[] labels = new String[months.length];
+        for (int i = 0; i < months.length; i++) labels[i] = "Every " + months[i] + " months";
+        new AlertDialog.Builder(this)
+                .setTitle(check.label)
+                .setItems(labels, (d, which) -> {
+                    Checkups.setMonths(this, check, months[which]);
+                    showCheckups();
+                })
+                .show();
+    }
+
+    private static String date(long epochDay) {
+        return java.time.LocalDate.ofEpochDay(epochDay)
+                .format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault()));
     }
 
     // ---------- Actions ----------
@@ -686,7 +949,7 @@ public class MainActivity extends Activity {
             nav.setBackgroundColor(ui.color(R.color.surface));
             nav.setElevation(ui.dp(8));
             navItem(nav, R.drawable.ic_home, "Home", tab, v -> showHome());
-            navItem(nav, R.drawable.ic_trend, "Trends", tab, v -> showTrends());
+            navItem(nav, R.drawable.ic_trend, "Progress", tab, v -> showTrends());
             navItem(nav, R.drawable.ic_history, "History", tab, v -> showHistory());
             navItem(nav, R.drawable.ic_tune, "Settings", tab, v -> showSettings());
             root.addView(nav, Ui.wide());
@@ -841,6 +1104,30 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(200));
         p.topMargin = ui.dp(12);
         parent.addView(view, p);
+    }
+
+    private ProgressBar progressBar(int value, int max, int colorRes) {
+        ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(max);
+        bar.setProgress(Math.min(value, max));
+        bar.setProgressTintList(ColorStateList.valueOf(ui.color(colorRes)));
+        bar.setScaleY(2.5f);
+        return bar;
+    }
+
+    private void menuRow(int drawable, int tint, int fill, String label, String detail,
+                         View.OnClickListener action) {
+        LinearLayout row = ui.row();
+        row.setBackground(ui.touchable(ui.shape(R.color.surface, 20)));
+        row.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14));
+        row.addView(ui.badge(drawable, tint, fill));
+        LinearLayout about = ui.column();
+        about.setPadding(ui.dp(14), 0, 0, 0);
+        about.addView(ui.text(label, 18, R.color.text, true));
+        about.addView(ui.text(detail, 14, R.color.muted, false));
+        row.addView(about);
+        row.setOnClickListener(action);
+        page.addView(row, ui.spaced(12));
     }
 
     private int weekMinutes() {

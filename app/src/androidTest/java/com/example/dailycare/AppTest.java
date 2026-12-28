@@ -156,7 +156,7 @@ public class AppTest {
         Db.get(context).addReading(Db.BP, 128, 80, 70, "");
         Db.get(context).addReading(Db.SUGAR, 110, 0, 0, "Fasting");
         launch();
-        tab("Trends");
+        tab("Progress");
         shot("6-trends");
         back();
         tab("History");
@@ -194,6 +194,40 @@ public class AppTest {
         } finally {
             shell("cmd uimode night no");
         }
+    }
+
+    @Test
+    public void checklistTicksOffWhatIsDone() {
+        Db.get(context).addReading(Db.SUGAR, 110, 0, 0, "Fasting");
+        Db.get(context).addReading(Db.EXERCISE, 30, 0, 0, "Walking");
+        Db.get(context).addReading(Db.STRESS, 2, 0, 0, "");
+        launch();
+        onView(withText("3 of 5 done")).perform(scrollTo()).check(matches(isDisplayed()));
+        shot("14-checklist");
+    }
+
+    @Test
+    public void weeklySummaryShowsStatus() {
+        for (int i = 0; i < 3; i++) Db.get(context).addReading(Db.BP, 135, 85, 0, "");
+        Db.get(context).addReading(Db.SUGAR, 60, 0, 0, "Fasting");
+        launch();
+        tab("Progress");
+        onView(withContentDescription("Blood pressure: Watch")).perform(scrollTo())
+                .check(matches(isDisplayed()));
+        shot("15-week");
+        onView(withContentDescription("Sugar: Talk to your doctor")).perform(scrollTo())
+                .check(matches(isDisplayed()));
+    }
+
+    @Test
+    public void checkupDateCanBeRecorded() {
+        launch();
+        tap("Check-ups");
+        press("Set date done: HbA1c (3-month sugar)");
+        dialogButton("OK");
+        onView(withContentDescription("HbA1c (3-month sugar): Up to date")).perform(scrollTo())
+                .check(matches(isDisplayed()));
+        shot("16-checkups");
     }
 
     /** Waits for a real alarm, then presses the Taken button on the notification. */

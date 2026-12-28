@@ -32,10 +32,15 @@ public class ReminderReceiver extends BroadcastReceiver {
         if ("daily".equals(type)) {
             Reminders.Daily d = Reminders.Daily.valueOf(intent.getStringExtra("daily"));
             if (!Reminders.enabled(c, d)) return;
-            String text = d == Reminders.Daily.TIP
-                    ? Tips.forDay(Plan.epochDay(at, ZoneId.systemDefault()))
-                    : d.text;
-            show(c, code, builder(c, d.title, text));
+            long today = Plan.epochDay(at, ZoneId.systemDefault());
+            String text = d == Reminders.Daily.TIP ? Tips.forDay(today) : d.text;
+            if (d == Reminders.Daily.CHECKUP) {
+                text = String.join(", ", Checkups.toRemind(c, today));
+            } else if (d == Reminders.Daily.WEEKLY
+                    && java.time.LocalDate.ofEpochDay(today).getDayOfWeek() != java.time.DayOfWeek.SUNDAY) {
+                text = "";
+            }
+            if (!text.isEmpty()) show(c, code, builder(c, d.title, text));
             Reminders.scheduleDaily(c, d);
         } else if ("med".equals(type)) {
             Db.Medicine m = Db.get(c).medicine(intent.getLongExtra("med", -1));

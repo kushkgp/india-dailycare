@@ -8,6 +8,7 @@ It records and reminds. It does not diagnose or advise on doses.
 - Tablet reminders with Taken / Skipped and a refill warning
 - A daily message about long-term lifestyle effects
 - One-minute breathing exercise
+- Today's checklist, a weekly summary with a status for each measure, and a check-up tracker
 - Trend charts, a report to share, doctor-set targets, a button to call 112
 
 ## Run it on your phone (Android 8 or newer)
@@ -20,7 +21,7 @@ Without Android Studio: push to this repository. The included workflow
 builds an APK that you can download from the Actions tab.
 
 ## What has been checked
-- The 10 rule tests pass (alert limits, reminder timing, tablet count, input checks).
+- The 14 rule tests pass (alert limits, reminder timing, tablet count, input checks).
 - GitHub Actions builds the debug APK successfully.
 - Emulator tests on Android 14 pass: screens, alerts, and one real tablet reminder.
   Pictures of the screens are on the `screenshots` branch.
@@ -42,6 +43,8 @@ builds an APK that you can download from the Actions tab.
 | Log 30 minutes of walking | Weekly total goes up by 30 |
 | Rate stress 4 three times | High-stress suggestion appears |
 | Start breathing, then press Back | No crash |
+| Open Progress after a few days of entries | This week compared with the week before |
+| Set a date under Check-ups | Status and next due date appear |
 | Share the report | Readings appear; stress notes do not |
 | Use the largest phone font size | Nothing important is cut off |
 

@@ -34,6 +34,7 @@ public class Db extends SQLiteOpenHelper {
         List<Integer> times;
         double perDose;
         double stock;
+        long added;
     }
 
     private static Db instance;
@@ -44,7 +45,7 @@ public class Db extends SQLiteOpenHelper {
     }
 
     private Db(Context c) {
-        super(c, "dailycare.db", null, 1);
+        super(c, "dailycare.db", null, 2);
     }
 
     @Override
@@ -52,20 +53,29 @@ public class Db extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE reading (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, "
                 + "ts INTEGER NOT NULL, v1 INTEGER, v2 INTEGER, v3 INTEGER, label TEXT)");
         db.execSQL("CREATE TABLE medicine (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, "
-                + "times TEXT NOT NULL, per_dose REAL NOT NULL, stock REAL NOT NULL)");
+                + "times TEXT NOT NULL, per_dose REAL NOT NULL, stock REAL NOT NULL, "
+                + "added INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE TABLE dose (med_id INTEGER, day INTEGER, minute INTEGER, taken INTEGER, "
                 + "PRIMARY KEY (med_id, day, minute))");
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        // Only one version so far.
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE medicine ADD COLUMN added INTEGER NOT NULL DEFAULT 0");
+            // Count doses from the upgrade, not from before the app knew the date.
+            db.execSQL("UPDATE medicine SET added=" + System.currentTimeMillis());
+        }
     }
 
     public void addReading(String kind, int v1, int v2, int v3, String label) {
+        addReading(System.currentTimeMillis(), kind, v1, v2, v3, label);
+    }
+
+    void addReading(long ts, String kind, int v1, int v2, int v3, String label) {
         ContentValues v = new ContentValues();
         v.put("kind", kind);
-        v.put("ts", System.currentTimeMillis());
+        v.put("ts", ts);
         v.put("v1", v1);
         v.put("v2", v2);
         v.put("v3", v3);
@@ -108,13 +118,14 @@ public class Db extends SQLiteOpenHelper {
         v.put("times", times);
         v.put("per_dose", perDose);
         v.put("stock", stock);
+        v.put("added", System.currentTimeMillis());
         return getWritableDatabase().insertOrThrow("medicine", null, v);
     }
 
     public List<Medicine> medicines() {
         List<Medicine> out = new ArrayList<>();
         try (Cursor c = getReadableDatabase().query("medicine",
-                new String[] {"id", "name", "times", "per_dose", "stock"},
+                new String[] {"id", "name", "times", "per_dose", "stock", "added"},
                 null, null, null, null, "name")) {
             while (c.moveToNext()) {
                 Medicine m = new Medicine();
@@ -123,6 +134,7 @@ public class Db extends SQLiteOpenHelper {
                 m.times = Plan.parseTimes(c.getString(2));
                 m.perDose = c.getDouble(3);
                 m.stock = c.getDouble(4);
+                m.added = c.getLong(5);
                 if (m.times != null) out.add(m);
             }
         }
