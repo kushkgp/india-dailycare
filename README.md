@@ -21,8 +21,8 @@ builds an APK that you can download from the Actions tab.
 
 ## What has been checked
 - The 10 rule tests pass (alert limits, reminder timing, tablet count, input checks).
-- The app code type-checks against stand-in Android classes written for this check.
-- **Not checked:** a real Android build, the screens, notifications, or the GitHub workflow.
+- GitHub Actions builds the debug APK successfully.
+- **Not checked yet:** running on a phone or emulator, so screens and notifications are untested.
 
 ## Phone test checklist
 | Do this | Expect |
