@@ -63,6 +63,7 @@ public class AppTest {
         db.delete("medicine", null, null);
         db.delete("dose", null, null);
         Reminders.prefs(context).edit().clear().putBoolean("welcomed", true).commit();
+        Drive.config(context).edit().clear().commit();
         context.getSystemService(NotificationManager.class).cancelAll();
     }
 
@@ -228,6 +229,38 @@ public class AppTest {
         onView(withContentDescription("HbA1c (3-month sugar): Up to date")).perform(scrollTo())
                 .check(matches(isDisplayed()));
         shot("16-checkups");
+    }
+
+    @Test
+    public void recordsSurviveARoundTripThroughSheetTabs() throws Exception {
+        Db db = Db.get(context);
+        db.addReading(Db.BP, 135, 85, 72, "");
+        db.addReading(Db.STRESS, 4, 0, 0, "=1+1 busy day");
+        long id = db.addMedicine("Metformin 500", "08:00,20:00", 0.5, 30);
+        db.recordDose(id, 20000, 480, true);
+        Checkups.setLast(context, com.example.dailycare.core.Progress.Check.HBA1C, 20000);
+        Reminders.prefs(context).edit().putInt("sys", 135).putBoolean("on_SUGAR", false).commit();
+        String before = Drive.snapshot(context).toString();
+
+        SQLiteDatabase raw = db.getWritableDatabase();
+        raw.delete("reading", null, null);
+        raw.delete("medicine", null, null);
+        raw.delete("dose", null, null);
+        Reminders.prefs(context).edit().clear().putBoolean("welcomed", true).commit();
+
+        Drive.restore(context, new org.json.JSONObject(before));
+        assertEquals(before, Drive.snapshot(context).toString());
+    }
+
+    @Test
+    public void driveScreenChecksWhatIsPasted() {
+        launch();
+        tab("Settings");
+        press("Google Drive, Not connected");
+        type("Drive folder link", "not a link");
+        tap("Connect");
+        assertEquals(false, Drive.enabled(context));
+        shot("17-drive");
     }
 
     /** Waits for a real alarm, then presses the Taken button on the notification. */

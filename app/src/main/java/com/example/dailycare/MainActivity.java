@@ -4,6 +4,8 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.app.TimePickerDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -31,11 +33,16 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.example.dailycare.core.DriveLink;
 import com.example.dailycare.core.Plan;
 import com.example.dailycare.core.Progress;
 import com.example.dailycare.core.Rules;
 import com.example.dailycare.core.Tips;
 
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -58,6 +65,7 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         ui = new Ui(this);
         Reminders.scheduleAll(this);
+        Drive.changed(this);
         showHome();
         if (!Reminders.prefs(this).getBoolean("welcomed", false)) welcome();
     }
@@ -466,6 +474,9 @@ public class MainActivity extends Activity {
                 new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()))), ui.spaced(8));
 
+        menuRow(R.drawable.ic_history, R.color.blue, R.color.blue_bg, "Google Drive",
+                Drive.enabled(this) ? "Saving your records to a sheet" : "Not connected", v -> showDrive());
+
         section("Daily reminders");
         LinearLayout list = card();
         for (Reminders.Daily d : Reminders.Daily.values()) {
@@ -517,6 +528,7 @@ public class MainActivity extends Activity {
                     .putInt("sys", n.sysBelow).putInt("dia", n.diaBelow)
                     .putInt("fmin", n.fastingMin).putInt("fmax", n.fastingMax)
                     .putInt("after", n.afterMealBelow).apply();
+            Drive.changed(this);
             toast("Saved");
         }), ui.spaced(18));
     }
@@ -780,6 +792,153 @@ public class MainActivity extends Activity {
     private static String date(long epochDay) {
         return java.time.LocalDate.ofEpochDay(epochDay)
                 .format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault()));
+    }
+
+    // ---------- Google Drive ----------
+
+    private void showDrive() {
+        start("Google Drive", null);
+        SharedPreferences p = Drive.config(this);
+        if (Drive.enabled(this)) {
+            LinearLayout status = card();
+            status.addView(ui.text("Connected", 19, R.color.text, true));
+            long saved = p.getLong("saved", 0);
+            status.addView(ui.text(saved == 0 ? "Not saved yet." : "Last saved " + stamp(saved),
+                    15, R.color.muted, false), ui.spaced(4));
+            String problem = p.getString("error", null);
+            if (problem != null) banner(status, problem, R.color.danger, R.color.danger_bg);
+            status.addView(ui.primary("Save now", v -> saveToDrive(false)), ui.spaced(14));
+            status.addView(ui.secondary("Restore from Drive", v -> confirm(
+                    "Replace the records on this phone with those in the sheet?", this::restoreFromDrive)),
+                    ui.spaced(8));
+            status.addView(ui.secondary("Replace the sheet with this phone's records", v -> confirm(
+                    "Overwrite the records in the sheet?", () -> saveToDrive(true))), ui.spaced(8));
+            status.addView(ui.danger("Disconnect", v -> {
+                Drive.disconnect(this);
+                showDrive();
+            }), ui.spaced(8));
+        }
+
+        section(Drive.enabled(this) ? "Change folder" : "Connect");
+        LinearLayout form = card();
+        banner(form, "Your health records will be copied to your Google Drive. The script address and "
+                + "key together give access to them, so do not share either one. The setup steps are "
+                + "in the project's README.", R.color.blue, R.color.blue_bg);
+        EditText folder = field(form, "Drive folder link", "https://drive.google.com/drive/folders/...",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        folder.setText(p.getString("folder", ""));
+        EditText url = field(form, "Script web app address", "https://script.google.com/macros/s/.../exec",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        url.setText(p.getString("url", ""));
+        String stored = p.getString("key", null);
+        if (stored == null) {
+            stored = DriveLink.newKey();
+            p.edit().putString("key", stored).apply();
+        }
+        EditText key = field(form, "Secret key (the same one as in the script)", "Key",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        key.setText(stored);
+        form.addView(ui.secondary("Copy key", v -> {
+            getSystemService(ClipboardManager.class).setPrimaryClip(
+                    ClipData.newPlainText("Daily Care key", key.getText().toString()));
+            toast("Key copied");
+        }), ui.spaced(8));
+        form.addView(ui.primary("Connect", v -> {
+            String id = DriveLink.folderId(folder.getText().toString());
+            String address = url.getText().toString().trim();
+            String secret = key.getText().toString().trim();
+            if (id == null) {
+                toast("Paste the link of a Google Drive folder");
+            } else if (!DriveLink.validScriptUrl(address)) {
+                toast("The script address should start with https://script.google.com and end in /exec");
+            } else if (!DriveLink.validKey(secret)) {
+                toast("The key needs 24 to 64 letters and numbers");
+            } else {
+                // Nothing is saved automatically until the folder has been checked.
+                Drive.disconnect(this);
+                p.edit().putString("folder", id).putString("url", address).putString("key", secret).apply();
+                checkDrive();
+            }
+        }), ui.spaced(18));
+    }
+
+    private interface DriveTask {
+        String run() throws IOException, JSONException;
+    }
+
+    /** Runs a network task off the main thread, then hands its result back. */
+    private void inBackground(DriveTask task, java.util.function.Consumer<String> then) {
+        toast("Contacting Google Drive...");
+        new Thread(() -> {
+            String result;
+            try {
+                result = task.run();
+            } catch (IOException e) {
+                result = "No connection to Google Drive.";
+            } catch (JSONException e) {
+                result = "The sheet or the answer could not be read. Nothing on the phone was changed.";
+            } catch (RuntimeException e) {
+                result = "The sheet has records the app cannot use. Nothing on the phone was changed.";
+            }
+            String message = result;
+            runOnUiThread(() -> {
+                if (!isDestroyed() && !isFinishing()) then.accept(message);
+            });
+        }).start();
+    }
+
+    private void checkDrive() {
+        JSONObject[] answer = new JSONObject[1];
+        inBackground(() -> {
+            answer[0] = Drive.call(this, "check", new JSONObject());
+            return answer[0].optBoolean("ok") ? null : Drive.explain(answer[0].optString("error"));
+        }, problem -> {
+            if (problem != null) {
+                message(problem);
+            } else if (answer[0].optBoolean("hasData") && !answer[0].optBoolean("mine")) {
+                new AlertDialog.Builder(this)
+                        .setTitle("The sheet already has records")
+                        .setMessage("Restore them to this phone, or replace them with what is on this phone?")
+                        .setPositiveButton("Restore", (d, w) -> restoreFromDrive())
+                        .setNegativeButton("Replace", (d, w) -> confirm("Delete the records in the sheet "
+                                + "and save this phone's records instead?", () -> connectAndSave(true)))
+                        .setNeutralButton("Cancel", null)
+                        .show();
+            } else {
+                connectAndSave(false);
+            }
+        });
+    }
+
+    private void connectAndSave(boolean force) {
+        Drive.config(this).edit().putBoolean("enabled", true).apply();
+        saveToDrive(force);
+    }
+
+    private void saveToDrive(boolean force) {
+        inBackground(() -> Drive.save(this, force), problem -> {
+            toast(problem == null ? "Saved to Google Drive" : problem);
+            showDrive();
+        });
+    }
+
+    private void restoreFromDrive() {
+        inBackground(() -> {
+            JSONObject answer = Drive.call(this, "load", new JSONObject());
+            if (!answer.optBoolean("ok")) return Drive.explain(answer.optString("error"));
+            Drive.restore(this, answer.getJSONObject("tabs"));
+            Drive.config(this).edit().putBoolean("enabled", true).apply();
+            // Saving now marks this phone as the one that writes to the sheet.
+            return Drive.save(this, true);
+        }, problem -> {
+            if (problem != null) message(problem);
+            else toast("Records restored");
+            showDrive();
+        });
+    }
+
+    private void message(String text) {
+        new AlertDialog.Builder(this).setMessage(text).setPositiveButton("OK", null).show();
     }
 
     // ---------- Actions ----------
@@ -1126,6 +1285,7 @@ public class MainActivity extends Activity {
         about.addView(ui.text(label, 18, R.color.text, true));
         about.addView(ui.text(detail, 14, R.color.muted, false));
         row.addView(about);
+        row.setContentDescription(label + ", " + detail);
         row.setOnClickListener(action);
         page.addView(row, ui.spaced(12));
     }

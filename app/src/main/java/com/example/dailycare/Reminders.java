@@ -63,6 +63,7 @@ public final class Reminders {
         prefs(c).edit().putBoolean("on_" + d.name(), on).putInt("time_" + d.name(), minute)
                 .remove("due_" + d.code).apply();
         scheduleDaily(c, d);
+        Drive.changed(c);
     }
 
     static void createChannel(Context c) {

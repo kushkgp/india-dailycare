@@ -37,7 +37,14 @@ public class Db extends SQLiteOpenHelper {
         long added;
     }
 
+    public static final class Dose {
+        long day;
+        int minute;
+        boolean taken;
+    }
+
     private static Db instance;
+    private final Context context;
 
     public static synchronized Db get(Context c) {
         if (instance == null) instance = new Db(c.getApplicationContext());
@@ -46,6 +53,7 @@ public class Db extends SQLiteOpenHelper {
 
     private Db(Context c) {
         super(c, "dailycare.db", null, 2);
+        context = c;
     }
 
     @Override
@@ -81,10 +89,12 @@ public class Db extends SQLiteOpenHelper {
         v.put("v3", v3);
         v.put("label", label);
         getWritableDatabase().insertOrThrow("reading", null, v);
+        Drive.changed(context);
     }
 
     public void deleteReading(long id) {
         getWritableDatabase().delete("reading", "id=?", new String[] {String.valueOf(id)});
+        Drive.changed(context);
     }
 
     /** Newest first. Pass null as kind for every kind. */
@@ -119,7 +129,9 @@ public class Db extends SQLiteOpenHelper {
         v.put("per_dose", perDose);
         v.put("stock", stock);
         v.put("added", System.currentTimeMillis());
-        return getWritableDatabase().insertOrThrow("medicine", null, v);
+        long id = getWritableDatabase().insertOrThrow("medicine", null, v);
+        Drive.changed(context);
+        return id;
     }
 
     public List<Medicine> medicines() {
@@ -150,12 +162,14 @@ public class Db extends SQLiteOpenHelper {
         String[] args = {String.valueOf(id)};
         getWritableDatabase().delete("medicine", "id=?", args);
         getWritableDatabase().delete("dose", "med_id=?", args);
+        Drive.changed(context);
     }
 
     public void setStock(long medId, double stock) {
         ContentValues v = new ContentValues();
         v.put("stock", stock);
         getWritableDatabase().update("medicine", v, "id=?", new String[] {String.valueOf(medId)});
+        Drive.changed(context);
     }
 
     /** Returns 1 for taken, 0 for skipped, -1 when nothing is recorded. */
@@ -179,10 +193,26 @@ public class Db extends SQLiteOpenHelper {
         v.put("minute", minute);
         v.put("taken", taken ? 1 : 0);
         getWritableDatabase().replace("dose", null, v);
+        Drive.changed(context);
         if (m.stock >= 0) {
             if (taken && before != 1) setStock(medId, Math.max(0, m.stock - m.perDose));
             if (!taken && before == 1) setStock(medId, m.stock + m.perDose);
         }
+    }
+
+    List<Dose> doses(long medId) {
+        List<Dose> out = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().query("dose", new String[] {"day", "minute", "taken"},
+                "med_id=?", new String[] {String.valueOf(medId)}, null, null, "day, minute")) {
+            while (c.moveToNext()) {
+                Dose d = new Dose();
+                d.day = c.getLong(0);
+                d.minute = c.getInt(1);
+                d.taken = c.getInt(2) == 1;
+                out.add(d);
+            }
+        }
+        return out;
     }
 
     /** {taken, skipped} recorded from the given day onwards. */

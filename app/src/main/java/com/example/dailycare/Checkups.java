@@ -22,10 +22,12 @@ final class Checkups {
 
     static void setLast(Context c, Progress.Check check, long day) {
         Reminders.prefs(c).edit().putLong("check_last_" + check.name(), day).apply();
+        Drive.changed(c);
     }
 
     static void setMonths(Context c, Progress.Check check, int months) {
         Reminders.prefs(c).edit().putInt("check_months_" + check.name(), months).apply();
+        Drive.changed(c);
     }
 
     /** Names of check-ups worth a reminder today. */
