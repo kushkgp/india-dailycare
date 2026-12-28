@@ -22,7 +22,9 @@ builds an APK that you can download from the Actions tab.
 ## What has been checked
 - The 10 rule tests pass (alert limits, reminder timing, tablet count, input checks).
 - GitHub Actions builds the debug APK successfully.
-- **Not checked yet:** running on a phone or emulator, so screens and notifications are untested.
+- Emulator tests on Android 14 pass: screens, alerts, and one real tablet reminder.
+  Pictures of the screens are on the `screenshots` branch.
+- **Not checked yet:** a physical phone, reminders after a restart, and very large text.
 
 ## Phone test checklist
 | Do this | Expect |
