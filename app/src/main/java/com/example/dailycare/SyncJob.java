@@ -14,7 +14,7 @@ public class SyncJob extends JobService {
             }
             String problem = Drive.save(this, false);
             // Only a lost connection is worth retrying; other problems need the user.
-            jobFinished(params, problem != null && problem.startsWith("No connection"));
+            jobFinished(params, Drive.NO_CONNECTION.equals(problem));
         }).start();
         return true;
     }

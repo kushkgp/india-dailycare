@@ -159,22 +159,4 @@ public class CoreTest {
         assertFalse(Progress.shouldRemind(-1));
         assertFalse(Progress.shouldRemind(100));
     }
-
-    @Test public void readsDriveFolderLinks() {
-        String id = "1AbC_dEf-GhIjKlMnOpQrStUvWxYz";
-        assertEquals(id, DriveLink.folderId("https://drive.google.com/drive/folders/" + id + "?usp=sharing"));
-        assertEquals(id, DriveLink.folderId("https://drive.google.com/drive/u/1/folders/" + id));
-        assertEquals(id, DriveLink.folderId("  " + id + " "));
-        assertNull(DriveLink.folderId("https://example.com/folders/" + id));
-        assertNull(DriveLink.folderId("My health folder"));
-    }
-
-    @Test public void onlySendsToGoogleScripts() {
-        assertTrue(DriveLink.validScriptUrl("https://script.google.com/macros/s/AKfycb_x-1/exec"));
-        assertFalse(DriveLink.validScriptUrl("http://script.google.com/macros/s/AKfycb/exec"));
-        assertFalse(DriveLink.validScriptUrl("https://script.google.com.evil.com/macros/s/AKfycb/exec"));
-        assertFalse(DriveLink.validScriptUrl("https://script.google.com/macros/s/AKfycb/dev"));
-        assertTrue(DriveLink.validKey(DriveLink.newKey()));
-        assertFalse(DriveLink.validKey("short"));
-    }
 }

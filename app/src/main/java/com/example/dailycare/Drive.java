@@ -8,7 +8,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.database.sqlite.SQLiteDatabase;
 
-import com.example.dailycare.core.DriveLink;
 import com.example.dailycare.core.Plan;
 import com.example.dailycare.core.Progress;
 
@@ -64,53 +63,149 @@ final class Drive {
     }
 
     static void disconnect(Context c) {
-        config(c).edit().putBoolean("enabled", false).remove("error").remove("saved").apply();
+        config(c).edit().clear().putString("writer", writer(c)).apply();
         c.getSystemService(JobScheduler.class).cancel(JOB_ID);
     }
 
-    /** One request to the script. Must not run on the main thread. */
-    static JSONObject call(Context c, String action, JSONObject request) throws IOException, JSONException {
-        SharedPreferences p = config(c);
-        request.put("action", action)
-                .put("key", p.getString("key", ""))
-                .put("folder", p.getString("folder", ""))
-                .put("writer", writer(c));
-        String answer = DriveLink.post(p.getString("url", ""), request.toString());
-        // A sign-in page instead of JSON means the script is not open to the app.
-        if (!answer.trim().startsWith("{")) return new JSONObject().put("ok", false).put("error", "not_public");
-        return new JSONObject(answer);
+    static final String NO_CONNECTION = "No connection to Google Drive. It will try again.";
+
+    /** Where tokens and requests come from. Tests replace both. */
+    interface Tokens {
+        String get(Context c, String email) throws IOException;
     }
 
-    static String explain(String error) {
-        switch (error) {
-            case "wrong_key": return "The key does not match the one in your script.";
-            case "key_not_set": return "Paste your key into the script, then deploy a new version.";
-            case "folder_not_found": return "The script cannot open that folder.";
-            case "not_public": return "Deploy the script with access set to Anyone.";
-            case "other_phone": return "The sheet was last saved by another phone or an earlier install.";
-            case "no_data": return "There are no records in that folder.";
-            default: return "Google Drive reported a problem (" + error + ").";
+    static DriveSheets.Transport transport = DriveSheets::https;
+    static Tokens tokens = GoogleAuth::token;
+
+    /** The folder that was picked. Saving stays off until it has been checked. */
+    static void choose(Context c, String folderId, String folderName, String email) {
+        disconnect(c);
+        config(c).edit().putString("folder", folderId).putString("folderName", folderName)
+                .putString("account", email).apply();
+    }
+
+    private interface Task<T> {
+        T run(DriveSheets drive) throws IOException, JSONException;
+    }
+
+    /** Runs a task with a token, and once more with a fresh one if Google rejects the first. */
+    private static <T> T withDrive(Context c, Task<T> task) throws IOException, JSONException {
+        String email = config(c).getString("account", "");
+        String token = tokens.get(c, email);
+        try {
+            return task.run(new DriveSheets(transport, token));
+        } catch (DriveSheets.ApiException e) {
+            if (e.code != 401) throw e;
+            GoogleAuth.forget(c, token);
+            return task.run(new DriveSheets(transport, tokens.get(c, email)));
         }
+    }
+
+    /** The data sheet in the chosen folder, or null if there is none yet. */
+    private static String sheet(Context c, DriveSheets drive) throws IOException, JSONException {
+        String folder = config(c).getString("folder", "");
+        String id = config(c).getString("file", null);
+        if (id != null) {
+            try {
+                JSONObject details = drive.details(id);
+                JSONArray parents = details.optJSONArray("parents");
+                if (!details.optBoolean("trashed") && parents != null && folder.equals(parents.optString(0))) {
+                    return id;
+                }
+            } catch (DriveSheets.ApiException e) {
+                if (e.code != 404) throw e;
+            }
+        }
+        id = drive.find(folder);
+        config(c).edit().putString("file", id).apply();
+        return id;
+    }
+
+    private static String owner(JSONObject tabs) throws JSONException {
+        JSONArray meta = tabs.getJSONArray("Meta");
+        return meta.length() == 0 ? "" : meta.getJSONArray(0).optString(1);
+    }
+
+    private static boolean hasRecords(JSONObject tabs) throws JSONException {
+        return tabs.getJSONArray("Readings").length() > 1 || tabs.getJSONArray("Tablets").length() > 1
+                || tabs.getJSONArray("Doses").length() > 1;
+    }
+
+    static final class Remote {
+        boolean hasData;
+        boolean mine;
+    }
+
+    static Remote check(Context c) throws IOException, JSONException {
+        return withDrive(c, drive -> {
+            Remote remote = new Remote();
+            String id = sheet(c, drive);
+            if (id != null) {
+                JSONObject tabs = drive.read(id);
+                remote.hasData = hasRecords(tabs);
+                remote.mine = writer(c).equals(owner(tabs));
+            }
+            return remote;
+        });
+    }
+
+    /** The tabs of the sheet, or null when there is nothing to restore. */
+    static JSONObject load(Context c) throws IOException, JSONException {
+        return withDrive(c, drive -> {
+            String id = sheet(c, drive);
+            if (id == null) return null;
+            JSONObject tabs = drive.read(id);
+            return hasRecords(tabs) ? tabs : null;
+        });
     }
 
     /** Saves everything. Returns null on success, otherwise a message. Not for the main thread. */
     static synchronized String save(Context c, boolean force) {
         String problem;
         try {
-            long version = System.currentTimeMillis();
-            JSONObject answer = call(c, "save", new JSONObject()
-                    .put("version", version).put("force", force).put("tabs", snapshot(c)));
-            problem = answer.optBoolean("ok") ? null : explain(answer.optString("error"));
-        } catch (IOException e) {
-            problem = "No connection to Google Drive. It will try again.";
-        } catch (JSONException e) {
-            problem = "Google Drive sent an answer the app could not read.";
+            JSONObject tabs = snapshot(c).put("Meta", new JSONArray()
+                    .put(row("writer", writer(c))).put(row("saved", System.currentTimeMillis())));
+            problem = withDrive(c, drive -> {
+                String id = sheet(c, drive);
+                if (id == null) {
+                    id = drive.create(config(c).getString("folder", ""));
+                    config(c).edit().putString("file", id).apply();
+                } else if (!force) {
+                    // A new phone or a reinstall must not wipe records without being told to.
+                    JSONObject existing = drive.read(id);
+                    if (hasRecords(existing) && !writer(c).equals(owner(existing))) {
+                        return "The sheet was last saved by another phone or an earlier install.";
+                    }
+                }
+                drive.write(id, tabs);
+                return null;
+            });
+        } catch (IOException | JSONException e) {
+            problem = explain(e);
         }
         SharedPreferences.Editor edit = config(c).edit();
         if (problem == null) edit.remove("error").putLong("saved", System.currentTimeMillis());
         else edit.putString("error", problem);
         edit.apply();
         return problem;
+    }
+
+    static String explain(Exception e) {
+        if (e instanceof GoogleAuth.SignInNeeded) {
+            return "Google needs you to sign in again. Tap Change account or folder.";
+        }
+        if (e instanceof DriveSheets.ApiException) {
+            int code = ((DriveSheets.ApiException) e).code;
+            String body = String.valueOf(e.getMessage());
+            if (body.contains("SERVICE_DISABLED") || body.contains("accessNotConfigured")) {
+                return "Turn on the Drive API and the Sheets API in your Google Cloud project.";
+            }
+            if (code == 404) return "The folder cannot be opened. Choose the folder again.";
+            if (code == 401 || code == 403) return "Google refused access. Choose the folder again.";
+            return "Google Drive reported a problem (" + code + ").";
+        }
+        if (e instanceof JSONException) return "The sheet could not be read.";
+        return NO_CONNECTION;
     }
 
     // ---------- Records to sheet tabs and back ----------

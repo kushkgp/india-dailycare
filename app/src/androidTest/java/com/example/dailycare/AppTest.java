@@ -14,6 +14,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 
 import android.Manifest;
 import android.app.Notification;
@@ -253,14 +254,49 @@ public class AppTest {
     }
 
     @Test
-    public void driveScreenChecksWhatIsPasted() {
+    public void driveScreenOffersGoogleSignIn() {
         launch();
         tab("Settings");
         press("Google Drive, Not connected");
-        type("Drive folder link", "not a link");
-        tap("Connect");
-        assertEquals(false, Drive.enabled(context));
+        onView(withText("Connect Google account")).check(matches(isDisplayed()));
         shot("17-drive");
+    }
+
+    @Test
+    public void savesToDriveAndRestoresOnANewInstall() throws Exception {
+        FakeDrive fake = new FakeDrive();
+        DriveSheets.Transport realTransport = Drive.transport;
+        Drive.Tokens realTokens = Drive.tokens;
+        Drive.transport = fake;
+        Drive.tokens = (c, email) -> "token";
+        try {
+            Db db = Db.get(context);
+            db.addReading(Db.BP, 135, 85, 72, "");
+            db.addReading(Db.STRESS, 4, 0, 0, "=1+1");
+            db.addMedicine("Metformin 500", "08:00,20:00", 0.5, 30);
+            Drive.choose(context, "folder1", "Health", "someone@example.com");
+
+            assertEquals(false, Drive.check(context).hasData);
+            assertNull(Drive.save(context, false));
+            assertEquals(true, Drive.check(context).mine);
+            assertEquals(false, fake.sheets.containsKey("Sheet1"));
+            String before = Drive.snapshot(context).toString();
+
+            // A reinstall has a new identity and no records, and must not wipe the sheet.
+            Drive.config(context).edit().remove("writer").commit();
+            SQLiteDatabase raw = db.getWritableDatabase();
+            raw.delete("reading", null, null);
+            raw.delete("medicine", null, null);
+            assertEquals(false, Drive.check(context).mine);
+            assertNotNull(Drive.save(context, false));
+
+            Drive.restore(context, Drive.load(context));
+            assertEquals(before, Drive.snapshot(context).toString());
+            assertNull(Drive.save(context, true));
+        } finally {
+            Drive.transport = realTransport;
+            Drive.tokens = realTokens;
+        }
     }
 
     /** Waits for a real alarm, then presses the Taken button on the notification. */

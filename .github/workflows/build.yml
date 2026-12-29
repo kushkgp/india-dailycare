@@ -9,7 +9,20 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - name: Load the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::warning::Signing secrets are not set. Google sign-in will not work in this APK."
+          else
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/dailycare.p12"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/dailycare.p12" >> "$GITHUB_ENV"
+          fi
       - run: bash gradlew test assembleDebug
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
       - uses: actions/upload-artifact@v4
         with:
           name: daily-care-debug-apk

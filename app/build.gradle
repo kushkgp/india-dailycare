@@ -7,12 +7,26 @@ android {
     compileSdk 36
 
     defaultConfig {
-        applicationId "com.example.dailycare"
+        applicationId "io.github.kushkgp.dailycare"
         minSdk 26
         targetSdk 35
         versionCode 1
         versionName "0.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        debug {
+            // Google sign-in recognises the app by its signing key, so builds need a fixed one.
+            // Without it, Gradle's own temporary key is used and Google sign-in will not work.
+            def keystore = System.getenv("KEYSTORE_FILE")
+            if (keystore) {
+                storeFile file(keystore)
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias "dailycare"
+                keyPassword System.getenv("KEYSTORE_PASSWORD")
+            }
+        }
     }
 
     compileOptions {
@@ -22,6 +36,7 @@ android {
 }
 
 dependencies {
+    implementation "com.google.android.gms:play-services-auth:22.0.0"
     testImplementation "junit:junit:4.13.2"
     androidTestImplementation "androidx.test:core:1.6.1"
     androidTestImplementation "androidx.test:runner:1.6.2"
