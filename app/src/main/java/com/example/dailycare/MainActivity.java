@@ -64,15 +64,65 @@ public class MainActivity extends Activity {
     private JSONObject activeFamily;
     private int familyRange = 0;
     private int familyRequest = 0;
+    private String pendingFamilyId;
+    private String pendingFamilyName;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (state != null) {
+            pendingFamilyId = state.getString("family_id");
+            pendingFamilyName = state.getString("family_name");
+        }
         ui = new Ui(this);
         Reminders.scheduleAll(this);
         Drive.changed(this);
         showHome();
         if (!Reminders.prefs(this).getBoolean("welcomed", false)) welcome();
+        else if (state == null) handleFamilyLink(getIntent());
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("family_id", pendingFamilyId);
+        state.putString("family_name", pendingFamilyName);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (Reminders.prefs(this).getBoolean("welcomed", false)) handleFamilyLink(intent);
+    }
+
+    private void handleFamilyLink(Intent intent) {
+        Uri uri = intent == null ? null : intent.getData();
+        if (uri == null && intent != null && Intent.ACTION_SEND.equals(intent.getAction())) {
+            CharSequence shared = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            if (shared != null) {
+                java.util.regex.Matcher match = java.util.regex.Pattern.compile("dailycare://family\\?[^\\s]+")
+                        .matcher(shared.toString());
+                if (match.find()) uri = Uri.parse(match.group());
+            }
+            if (uri == null) { message("This message has no Daily Care family link."); return; }
+        }
+        if (uri == null || !"dailycare".equals(uri.getScheme()) || !"family".equals(uri.getHost())) return;
+        String id = uri.getQueryParameter("sheet");
+        String name = uri.getQueryParameter("name");
+        if (id == null || !id.matches("[A-Za-z0-9_-]{10,200}") || name == null
+                || name.trim().isEmpty() || name.length() > 60) {
+            message("This family link is invalid.");
+            return;
+        }
+        String displayName = name.trim();
+        new AlertDialog.Builder(this).setTitle("Add family member?")
+                .setMessage("Add " + displayName + " to Family progress? Google may ask you to approve access to the shared sheet.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Continue", (d, w) -> {
+                    pendingFamilyId = id;
+                    pendingFamilyName = displayName;
+                    pickFamilySheet();
+                }).show();
     }
 
     @Override
@@ -109,6 +159,7 @@ public class MainActivity extends Activity {
                 .setPositiveButton("I understand", (d, w) -> {
                     Reminders.prefs(this).edit().putBoolean("welcomed", true).apply();
                     askForNotifications();
+                    handleFamilyLink(getIntent());
                 })
                 .show();
     }
@@ -447,7 +498,11 @@ public class MainActivity extends Activity {
         start("Family progress", null);
         page.addView(ui.text("View a family member's shared Daily Care sheet. Their records stay separate "
                 + "from yours.", 16, R.color.muted, false));
-        page.addView(ui.primary("Add family member", v -> pickFamilySheet()), ui.spaced(14));
+        page.addView(ui.primary("Add family member", v -> {
+            pendingFamilyId = null;
+            pendingFamilyName = null;
+            pickFamilySheet();
+        }), ui.spaced(14));
         page.addView(ui.secondary("Share with family member", v -> shareLiveLink()), ui.spaced(10));
         section("Family members");
         List<JSONObject> members = new FamilyMembers(this).list();
@@ -909,7 +964,7 @@ public class MainActivity extends Activity {
     private static final int PICK_FAMILY = 8;
 
     private void pickFamilySheet() {
-        Identity.getAuthorizationClient(this).authorize(GoogleAuth.pickFamilySheet())
+        Identity.getAuthorizationClient(this).authorize(GoogleAuth.pickFamilySheet(pendingFamilyId))
                 .addOnSuccessListener(this, result -> {
                     if (!result.hasResolution()) { familyPicked(result); return; }
                     try {
@@ -925,6 +980,11 @@ public class MainActivity extends Activity {
         String token = result.getAccessToken();
         if (picked == null || picked.isEmpty() || token == null) { message("No sheet was chosen."); return; }
         String id = picked.split(",")[0];
+        String expected = pendingFamilyId;
+        String suggestedName = pendingFamilyName;
+        pendingFamilyId = null;
+        pendingFamilyName = null;
+        if (expected != null && !expected.equals(id)) { message("Please select the shared sheet from the link."); return; }
         String[] email = new String[1];
         inBackground(() -> {
             DriveSheets sheets = new DriveSheets(Drive.transport, token);
@@ -936,6 +996,14 @@ public class MainActivity extends Activity {
             return email[0].isEmpty() ? "Could not identify the Google account." : null;
         }, problem -> {
             if (problem != null) { message(problem); return; }
+            if (suggestedName != null) {
+                try {
+                    new FamilyMembers(this).save(id, email[0], suggestedName);
+                    JSONObject member = new JSONObject().put("id", id).put("email", email[0]).put("name", suggestedName);
+                    loadFamily(member, 0);
+                } catch (JSONException e) { toast("Could not save the family member."); }
+                return;
+            }
             EditText name = new EditText(this);
             name.setSingleLine(true);
             name.setHint("Family member's name");
@@ -1019,12 +1087,32 @@ public class MainActivity extends Activity {
                                     try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
                                     catch (ActivityNotFoundException e) { toast("No app can open the sheet."); }
                                 })
-                                .setPositiveButton("Share link", (a, b) -> {
-                                    Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
-                                            .putExtra(Intent.EXTRA_TEXT, "My live Daily Care progress: " + url);
-                                    startActivity(Intent.createChooser(send, "Share live sheet"));
-                                }).show();
+                                  .setPositiveButton("Share link", (a, b) -> sendFamilyLink(url)).show();
                     });
+                }).show();
+    }
+
+    private void sendFamilyLink(String sheetUrl) {
+        List<String> parts = Uri.parse(sheetUrl).getPathSegments();
+        if (parts.size() < 3) { toast("Could not create the family link."); return; }
+        String id = parts.get(2);
+        SharedPreferences prefs = getSharedPreferences("family_sender", MODE_PRIVATE);
+        EditText name = new EditText(this);
+        name.setSingleLine(true);
+        name.setHint("Your name");
+        name.setText(prefs.getString("sender_name", ""));
+        new AlertDialog.Builder(this).setTitle("Name shown to your family")
+                .setView(name).setNegativeButton("Cancel", null).setPositiveButton("Share", (d, w) -> {
+                    String n = name.getText().toString().trim();
+                    if (n.isEmpty() || n.length() > 60) { toast("Enter a name up to 60 characters."); return; }
+                    prefs.edit().putString("sender_name", n).apply();
+                    String join = new Uri.Builder().scheme("dailycare").authority("family")
+                            .appendQueryParameter("sheet", id).appendQueryParameter("name", n).build().toString();
+                    String text = n + " shared Daily Care progress with you.\n"
+                            + "Add in Daily Care: " + join + "\nView in browser: " + sheetUrl;
+                    Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_TEXT, text);
+                    startActivity(Intent.createChooser(send, "Share with family member"));
                 }).show();
     }
 

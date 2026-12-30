@@ -29,7 +29,13 @@ Connect Google Drive and save once, then open **Progress > Share with family mem
 The app syncs before offering the spreadsheet link. Open the sheet and use Google's
 **Share** option to give the intended family member viewer access if they do not already
 have it. Send the link from the app. They can view the **Progress** tab in their browser
-or Google Sheets without installing Daily Care. To view in Daily Care, open
+or Google Sheets without installing Daily Care. The shared message also includes a
+Daily Care link. Opening it on Android asks the recipient to approve adding the member.
+Google may show a file consent screen before the member is added. If the messaging app
+does not make the Daily Care link clickable, use its Share option to send the message to
+Daily Care. The browser link remains available as a fallback.
+
+To add a member manually, open
 **Family progress > Add family member**, select the shared spreadsheet with the same
 Google account, and enter a name. Tap the member to see daily trends and activity for
 the last week, month or six months. The view refreshes on opening, on returning to the

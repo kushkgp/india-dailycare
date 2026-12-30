@@ -46,14 +46,15 @@ final class GoogleAuth {
     }
 
     /** Lets the viewer select a spreadsheet already shared with their Google account. */
-    static AuthorizationRequest pickFamilySheet() {
-        return AuthorizationRequest.builder().setRequestedScopes(SCOPES)
+    static AuthorizationRequest pickFamilySheet(String fileId) {
+        AuthorizationRequest.Builder request = AuthorizationRequest.builder().setRequestedScopes(SCOPES)
                 .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_OAUTH_TRIGGER, "true")
                 .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_MIMETYPES,
                         "application/vnd.google-apps.spreadsheet")
                 .setOptOutIncludingGrantedScopes(true)
-                .setPrompt(AuthorizationRequest.Prompt.CONSENT | AuthorizationRequest.Prompt.SELECT_ACCOUNT)
-                .build();
+                .setPrompt(AuthorizationRequest.Prompt.CONSENT | AuthorizationRequest.Prompt.SELECT_ACCOUNT);
+        if (fileId != null) request.addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_FILE_IDS, fileId);
+        return request.build();
     }
 
     /** A token for the account already connected, without showing anything. Not for the main thread. */

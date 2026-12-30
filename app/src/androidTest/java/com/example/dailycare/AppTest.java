@@ -300,6 +300,18 @@ public class AppTest {
     }
 
     @Test
+    public void familyLinkAsksForApproval() {
+        android.net.Uri link = new android.net.Uri.Builder().scheme("dailycare").authority("family")
+                .appendQueryParameter("sheet", "exampleSheetId12345")
+                .appendQueryParameter("name", "Mum").build();
+        android.content.Intent intent = new android.content.Intent(context, MainActivity.class)
+                .setAction(android.content.Intent.ACTION_VIEW).setData(link);
+        scenario = ActivityScenario.launch(intent);
+        onView(withText("Add family member?")).inRoot(isDialog()).check(matches(isDisplayed()));
+        dialogButton("Cancel");
+    }
+
+    @Test
     public void familyHistoryFiltersPeriodsAndBuildsTrends() throws Exception {
         long now = System.currentTimeMillis(), day = 86_400_000L;
         Db.get(context).addReading(now, Db.BP, 120, 75, 70, "");
