@@ -300,6 +300,22 @@ public class AppTest {
     }
 
     @Test
+    public void familyHistoryFiltersPeriodsAndBuildsTrends() throws Exception {
+        long now = System.currentTimeMillis(), day = 86_400_000L;
+        Db.get(context).addReading(now, Db.BP, 120, 75, 70, "");
+        Db.get(context).addReading(now - 10 * day, Db.BP, 130, 80, 70, "");
+        Db.get(context).addReading(now - 100 * day, Db.BP, 125, 78, 70, "");
+        Db.get(context).addReading(now - 200 * day, Db.BP, 128, 79, 70, "");
+        org.json.JSONObject tabs = Drive.snapshot(context);
+        assertEquals(1, new FamilyHistory(tabs, 0).events.size());
+        assertEquals(2, new FamilyHistory(tabs, 1).events.size());
+        FamilyHistory halfYear = new FamilyHistory(tabs, 2);
+        assertEquals(3, halfYear.events.size());
+        assertEquals(2, halfYear.series(0).size());
+        assertEquals(3, halfYear.series(0).get(0).length);
+    }
+
+    @Test
     public void progressTabSummarizesDailyReadings() throws Exception {
         long now = System.currentTimeMillis();
         Db.get(context).addReading(now, Db.BP, 120, 75, 70, "");
@@ -320,7 +336,7 @@ public class AppTest {
     public void liveSharingRequiresDriveConnection() {
         launch();
         tab("Progress");
-        tap("Share live family link");
+        tap("Share with family member");
         dialogShows("Connect Google Drive first");
         dialogButton("Cancel");
     }

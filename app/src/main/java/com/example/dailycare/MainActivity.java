@@ -61,6 +61,9 @@ public class MainActivity extends Activity {
     private Ui ui;
     private LinearLayout page;
     private boolean onHome = true;
+    private JSONObject activeFamily;
+    private int familyRange = 0;
+    private int familyRequest = 0;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -76,6 +79,13 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (onHome) showHome();
+        else if (activeFamily != null) loadFamily(activeFamily, familyRange);
+    }
+
+    @Override
+    protected void onPause() {
+        if (activeFamily != null) handler.removeCallbacksAndMessages(null);
+        super.onPause();
     }
 
     @Override
@@ -189,6 +199,8 @@ public class MainActivity extends Activity {
                 "Add, refill or remove", v -> showMedicines());
         menuRow(R.drawable.ic_history, R.color.violet, R.color.violet_bg, "Check-ups",
                 checkupLine(today), v -> showCheckups());
+        menuRow(R.drawable.ic_trend, R.color.blue, R.color.blue_bg, "Family progress",
+                "View shared family records", v -> showFamily());
     }
 
     private void showBp() {
@@ -427,7 +439,101 @@ public class MainActivity extends Activity {
                     new int[] {t.fastingMin, t.fastingMax}));
         }
         page.addView(ui.primary("Share report with doctor", v -> shareReport()), ui.spaced(16));
-        page.addView(ui.secondary("Share live family link", v -> shareLiveLink()), ui.spaced(12));
+        page.addView(ui.secondary("Share with family member", v -> shareLiveLink()), ui.spaced(12));
+        page.addView(ui.secondary("Family progress", v -> showFamily()), ui.spaced(12));
+    }
+
+    private void showFamily() {
+        start("Family progress", null);
+        page.addView(ui.text("View a family member's shared Daily Care sheet. Their records stay separate "
+                + "from yours.", 16, R.color.muted, false));
+        page.addView(ui.primary("Add family member", v -> pickFamilySheet()), ui.spaced(14));
+        page.addView(ui.secondary("Share with family member", v -> shareLiveLink()), ui.spaced(10));
+        section("Family members");
+        List<JSONObject> members = new FamilyMembers(this).list();
+        if (members.isEmpty()) page.addView(ui.text("Ask the owner to share their sheet with your Google "
+                + "account, then add the sheet here.", 16, R.color.muted, false));
+        for (JSONObject member : members) {
+            menuRow(R.drawable.ic_trend, R.color.blue, R.color.blue_bg, member.optString("name"),
+                    "View progress", v -> loadFamily(member, 0));
+        }
+    }
+
+    private void loadFamily(JSONObject member, int range) {
+        start(member.optString("name"), null);
+        activeFamily = member;
+        familyRange = range;
+        int request = familyRequest;
+        page.addView(ui.text("Loading shared progress…", 16, R.color.muted, false));
+        new Thread(() -> {
+            try {
+                JSONObject tabs = FamilyMembers.read(getApplicationContext(), member);
+                runOnUiThread(() -> {
+                    if (request == familyRequest && !isFinishing() && !isDestroyed())
+                        renderFamily(member, range, new FamilyHistory(tabs, range), 50);
+                });
+            } catch (IOException | JSONException | RuntimeException e) {
+                runOnUiThread(() -> {
+                    if (request != familyRequest || isFinishing() || isDestroyed()) return;
+                    page.removeAllViews();
+                    page.addView(ui.text("Could not load the shared sheet. Check your connection and "
+                            + "Google account access.", 16, R.color.muted, false));
+                    page.addView(ui.primary("Retry", v -> loadFamily(member, range)), ui.spaced(12));
+                    page.addView(ui.secondary("Family members", v -> showFamily()), ui.spaced(8));
+                });
+            }
+        }).start();
+    }
+
+    private void renderFamily(JSONObject member, int range, FamilyHistory history, int limit) {
+        start(member.optString("name"), null);
+        activeFamily = member;
+        familyRange = range;
+        page.addView(ui.text("Shared progress · Read-only", 16, R.color.muted, false));
+        LinearLayout ranges = ui.row();
+        String[] labels = {"Week", "Month", "6 months"};
+        for (int i = 0; i < labels.length; i++) {
+            final int selected = i;
+            Button button = i == range ? ui.primary(labels[i], v -> loadFamily(member, selected))
+                    : ui.secondary(labels[i], v -> loadFamily(member, selected));
+            ranges.addView(button, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        }
+        page.addView(ranges, ui.spaced(12));
+        section("Daily trends");
+        String[] titles = {"Blood pressure (mmHg)", "Sugar (mg/dL, all times)",
+                "Exercise (total minutes)", "Stress (1–5)"};
+        int[] colors = {R.color.rose, R.color.amber, R.color.leaf, R.color.violet};
+        for (int i = 0; i < titles.length; i++) {
+            LinearLayout box = card();
+            box.addView(ui.text(titles[i], 19, R.color.text, true));
+            List<int[]> series = history.series(i);
+            if (series.isEmpty()) {
+                box.addView(ui.text("No readings in this period.", 15, R.color.muted, false));
+                continue;
+            }
+            int[] chartColors = series.size() == 2 ? new int[] {ui.color(R.color.rose), ui.color(R.color.blue)}
+                    : new int[] {ui.color(colors[i])};
+            chart(box, new ChartView(this, series, chartColors, new int[0]));
+            box.addView(ui.text(i == 0 ? "Rose: top · Blue: bottom · Days with readings only"
+                    : "Days with readings only", 14, R.color.muted, false));
+        }
+        section("Activity history");
+        if (history.events.isEmpty()) page.addView(ui.text("No activity in this period.", 16, R.color.muted, false));
+        for (int i = 0; i < Math.min(limit, history.events.size()); i++) {
+            FamilyHistory.Event event = history.events.get(i);
+            LinearLayout item = card();
+            item.addView(ui.text(event.text, 17, R.color.text, true));
+            item.addView(ui.text(stamp(event.time), 14, R.color.muted, false));
+        }
+        if (limit < history.events.size()) page.addView(ui.secondary("Show more activity",
+                v -> renderFamily(member, range, history, limit + 50)), ui.spaced(12));
+        page.addView(ui.secondary("Refresh", v -> loadFamily(member, range)), ui.spaced(12));
+        page.addView(ui.secondary("Family members", v -> showFamily()), ui.spaced(8));
+        page.addView(ui.danger("Remove family member", v -> confirm("Remove this family member from this phone?", () -> {
+            new FamilyMembers(this).remove(member.optString("id"));
+            showFamily();
+        })), ui.spaced(8));
+        handler.postDelayed(() -> loadFamily(member, range), 60_000);
     }
 
     private void showHistory() {
@@ -800,6 +906,48 @@ public class MainActivity extends Activity {
     // ---------- Google Drive ----------
 
     private static final int PICK_FOLDER = 7;
+    private static final int PICK_FAMILY = 8;
+
+    private void pickFamilySheet() {
+        Identity.getAuthorizationClient(this).authorize(GoogleAuth.pickFamilySheet())
+                .addOnSuccessListener(this, result -> {
+                    if (!result.hasResolution()) { familyPicked(result); return; }
+                    try {
+                        startIntentSenderForResult(result.getPendingIntent().getIntentSender(),
+                                PICK_FAMILY, null, 0, 0, 0);
+                    } catch (IntentSender.SendIntentException e) { message("Google sign-in could not be opened."); }
+                }).addOnFailureListener(this, e -> signInFailed(e));
+    }
+
+    private void familyPicked(AuthorizationResult result) {
+        Bundle extra = result.getTokenResponseParams();
+        String picked = extra == null ? null : extra.getString("picked_file_ids");
+        String token = result.getAccessToken();
+        if (picked == null || picked.isEmpty() || token == null) { message("No sheet was chosen."); return; }
+        String id = picked.split(",")[0];
+        String[] email = new String[1];
+        inBackground(() -> {
+            DriveSheets sheets = new DriveSheets(Drive.transport, token);
+            if (!"application/vnd.google-apps.spreadsheet".equals(sheets.details(id).optString("mimeType")))
+                return "Choose a Google Sheet.";
+            JSONObject tabs = sheets.read(id);
+            if (tabs.getJSONArray("Readings").length() == 0) return "This is not a Daily Care sheet.";
+            email[0] = sheets.email();
+            return email[0].isEmpty() ? "Could not identify the Google account." : null;
+        }, problem -> {
+            if (problem != null) { message(problem); return; }
+            EditText name = new EditText(this);
+            name.setSingleLine(true);
+            name.setHint("Family member's name");
+            new AlertDialog.Builder(this).setTitle("Name this family member").setView(name)
+                    .setNegativeButton("Cancel", null).setPositiveButton("Add", (d, w) -> {
+                        String n = name.getText().toString().trim();
+                        if (n.isEmpty() || n.length() > 60) { toast("Enter a name up to 60 characters."); return; }
+                        try { new FamilyMembers(this).save(id, email[0], n); showFamily(); }
+                        catch (JSONException e) { toast("Could not save the family member."); }
+                    }).show();
+        });
+    }
 
     private void showDrive() {
         start("Google Drive", null);
@@ -900,7 +1048,13 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != PICK_FOLDER || data == null) return;
+        if (data == null) return;
+        if (requestCode == PICK_FAMILY) {
+            try { familyPicked(Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data)); }
+            catch (ApiException e) { signInFailed(e); }
+            return;
+        }
+        if (requestCode != PICK_FOLDER) return;
         try {
             folderPicked(Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data));
         } catch (ApiException e) {
@@ -1154,6 +1308,8 @@ public class MainActivity extends Activity {
     /** Builds the frame: a title bar for inner screens, scrolling content and, on main screens, tabs. */
     private void start(String title, String tab) {
         handler.removeCallbacksAndMessages(null);
+        activeFamily = null;
+        familyRequest++;
         onHome = title == null;
         LinearLayout root = ui.column();
         root.setBackgroundColor(ui.color(R.color.bg));

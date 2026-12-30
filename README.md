@@ -25,11 +25,16 @@ next save. To move to a new phone, connect it to the same folder and choose **Re
 
 ## Share live progress with family
 
-Connect Google Drive and save once, then open **Progress > Share live family link**.
+Connect Google Drive and save once, then open **Progress > Share with family member**.
 The app syncs before offering the spreadsheet link. Open the sheet and use Google's
 **Share** option to give the intended family member viewer access if they do not already
 have it. Send the link from the app. They can view the **Progress** tab in their browser
-or Google Sheets without installing Daily Care.
+or Google Sheets without installing Daily Care. To view in Daily Care, open
+**Family progress > Add family member**, select the shared spreadsheet with the same
+Google account, and enter a name. Tap the member to see daily trends and activity for
+the last week, month or six months. The view refreshes on opening, on returning to the
+app and every minute while visible. It shows recorded readings, doses and the latest
+recorded check-ups in the sheet. The owner's phone must sync for changes to appear.
 
 The Progress tab shows daily averages for blood pressure, sugar and stress, exercise
 minutes, and blood pressure and sugar charts. Updates appear after the owner's phone
