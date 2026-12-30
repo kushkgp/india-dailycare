@@ -45,6 +45,17 @@ final class GoogleAuth {
                 .build();
     }
 
+    /** Asks the user to choose the account a family member shared with, and confirm their sheet. */
+    static AuthorizationRequest pickSheet(String fileId) {
+        return AuthorizationRequest.builder()
+                .setRequestedScopes(SCOPES)
+                .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_OAUTH_TRIGGER, "true")
+                .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_FILE_IDS, fileId)
+                .setOptOutIncludingGrantedScopes(true)
+                .setPrompt(AuthorizationRequest.Prompt.CONSENT | AuthorizationRequest.Prompt.SELECT_ACCOUNT)
+                .build();
+    }
+
     /** A token for the account already connected, without showing anything. Not for the main thread. */
     static String token(Context c, String email) throws IOException {
         AuthorizationRequest.Builder request = AuthorizationRequest.builder().setRequestedScopes(SCOPES);

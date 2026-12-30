@@ -9,6 +9,7 @@ It records and reminds. It does not diagnose or advise on doses.
 - A daily message about long-term lifestyle effects
 - One-minute breathing exercise
 - Optional copy of the records in a Google Sheet, through Google sign-in
+- Family sharing: view-only access to your sheet, and a progress screen for each person who shares with you
 - Today's checklist, a weekly summary with a status for each measure, and a check-up tracker
 - Trend charts, a report to share, doctor-set targets, a button to call 112
 
@@ -22,6 +23,13 @@ choose an account and a folder. Nothing else is needed. The phone needs Google P
 The app asks only for the `drive.file` permission: the sheet it creates and what you pick.
 One phone writes to the sheet at a time, and edits made in the sheet by hand are overwritten at the
 next save. To move to a new phone, connect it to the same folder and choose **Restore**.
+
+## Share with family (optional)
+**To share:** connect Google Drive, then open **Family**, enter your name and their Google account email,
+and tap **Share with them**. Send the message that appears. **Stop sharing** is on the same screen.
+
+**To view:** install the app, tap the link in the message (or paste the message under **Family**), then
+choose the account they shared with and select **Daily Care data**. The view updates when you open it.
 
 ## One-time setup for whoever builds the app
 Google sign-in only works in a build that Google recognises.
@@ -51,12 +59,14 @@ Without Android Studio: push to this repository. The included workflow
 builds an APK that you can download from the Actions tab.
 
 ## What has been checked
-- The 14 rule tests pass (alert limits, reminder timing, tablet count, input checks).
+- The rule tests pass (alert limits, reminder timing, tablet count, input checks).
 - GitHub Actions builds the debug APK successfully.
 - Emulator tests on Android 14 pass: screens, alerts, and one real tablet reminder.
   Pictures of the screens are on the `screenshots` branch.
-- Saving and restoring pass tests against a simulated Drive. Google sign-in and real Drive are untested.
-- **Not checked yet:** a physical phone, reminders after a restart, and very large text.
+- Saving, restoring and family sharing pass tests against a simulated Drive.
+- Google sign-in and saving to Drive work on one physical phone.
+- Family sharing is not yet tried with two real Google accounts.
+- **Not checked yet:** reminders after a restart, and very large text.
 
 ## Phone test checklist
 | Do this | Expect |

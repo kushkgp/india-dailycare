@@ -159,4 +159,26 @@ public class CoreTest {
         assertFalse(Progress.shouldRemind(-1));
         assertFalse(Progress.shouldRemind(100));
     }
+
+    @Test
+    public void sharingMessageCanBeReadBack() {
+        String message = FamilyLink.message("Amma  Lakshmi & co", "son@example.com", "1AbC_d-9xyz");
+        FamilyLink.Invite invite = FamilyLink.parse(message);
+        assertEquals("1AbC_d-9xyz", invite.fileId);
+        assertEquals("Amma Lakshmi & co", invite.name);
+        assertEquals("1AbC_d-9xyz", FamilyLink.parse("dailycare://family?s=1AbC_d-9xyz&n=Amma").fileId);
+        assertEquals("1AbC_d-9xyz", FamilyLink.parse(
+                "https://docs.google.com/spreadsheets/d/1AbC_d-9xyz/edit?usp=sharing").fileId);
+    }
+
+    @Test
+    public void otherTextIsNotAnInvitation() {
+        assertNull(FamilyLink.parse("hello"));
+        assertNull(FamilyLink.parse(""));
+        assertNull(FamilyLink.parse(FamilyLink.PAGE + "#s=../../etc&n=x"));
+        assertNull(FamilyLink.parse(FamilyLink.PAGE + "#n=Amma"));
+        String folder = "https://drive.google.com/drive/folders/1AbCdEfGh";
+        assertNull(FamilyLink.parse(folder));
+        assertTrue(FamilyLink.isFolderLink(folder));
+    }
 }

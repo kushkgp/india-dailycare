@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Daily Care family sharing</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:32rem;margin:0 auto;padding:1.5rem 1rem;line-height:1.6;color:#15211f;background:#f3f7f6}
+h1{color:#00695c;line-height:1.25;font-size:1.5rem}
+a{color:#00695c}
+a.button,button{display:block;box-sizing:border-box;width:100%;margin:.75rem 0;padding:.9rem;border-radius:1rem;font:inherit;font-weight:600;text-align:center;text-decoration:none;cursor:pointer}
+a.button{background:#00695c;color:#fff}
+button{background:#fff;color:#00695c;border:1px solid #b7d3ce}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1 id="title">Daily Care family sharing</h1>
+<div id="invite" hidden>
+<p>Open this on the Android phone that has Daily Care installed.</p>
+<a class="button" id="open" href="#">Open in Daily Care</a>
+<button id="copy" type="button">Copy link</button>
+<p>If the button does nothing, copy the link, open Daily Care, tap <b>Family</b> and paste it.
+If you do not have the app yet, ask the person who sent this.</p>
+<p>Only the Google account they shared with can see their records.</p>
+</div>
+<p id="empty">Open the full link from the message you received.</p>
+<p><a href="privacy.html">Privacy policy</a></p>
+<script>
+var params = new URLSearchParams(location.hash.slice(1));
+var id = params.get("s") || "";
+var name = (params.get("n") || "").slice(0, 40);
+if (/^[A-Za-z0-9_-]{5,200}$/.test(id)) {
+  var query = "s=" + encodeURIComponent(id) + "&n=" + encodeURIComponent(name);
+  document.getElementById("open").href =
+    "intent://family?" + query + "#Intent;scheme=dailycare;package=io.github.kushkgp.dailycare;" +
+    "S.browser_fallback_url=" + encodeURIComponent(location.href) + ";end";
+  if (name) document.getElementById("title").textContent = name + " is sharing health records with you";
+  document.getElementById("invite").hidden = false;
+  document.getElementById("empty").hidden = true;
+  document.getElementById("copy").onclick = function () {
+    var button = this;
+    navigator.clipboard.writeText(location.href).then(function () { button.textContent = "Copied"; });
+  };
+}
+</script>
+</body>
+</html>

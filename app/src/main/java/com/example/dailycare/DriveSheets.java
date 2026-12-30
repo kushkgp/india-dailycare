@@ -61,7 +61,8 @@ final class DriveSheets {
     private JSONObject request(String method, String url, JSONObject body) throws IOException, JSONException {
         Response r = transport.send(method, url, token, body == null ? null : body.toString());
         if (r.code < 200 || r.code >= 300) throw new ApiException(r.code, r.body);
-        return new JSONObject(r.body);
+        // Deleting returns nothing.
+        return r.body.isEmpty() ? new JSONObject() : new JSONObject(r.body);
     }
 
     private static String encode(String s) throws IOException {
@@ -92,6 +93,23 @@ final class DriveSheets {
         JSONObject file = new JSONObject().put("name", FILE_NAME).put("mimeType", SHEET_TYPE)
                 .put("parents", new JSONArray().put(folderId));
         return request("POST", DRIVE + "files?fields=id", file).getString("id");
+    }
+
+    /** Lets one Google account view a file, without Google sending its own email. */
+    void share(String fileId, String email) throws IOException, JSONException {
+        JSONObject permission = new JSONObject().put("type", "user").put("role", "reader")
+                .put("emailAddress", email);
+        request("POST", DRIVE + "files/" + encode(fileId) + "/permissions?sendNotificationEmail=false",
+                permission);
+    }
+
+    JSONArray permissions(String fileId) throws IOException, JSONException {
+        return request("GET", DRIVE + "files/" + encode(fileId)
+                + "/permissions?fields=permissions(id,emailAddress,role)", null).getJSONArray("permissions");
+    }
+
+    void unshare(String fileId, String permissionId) throws IOException, JSONException {
+        request("DELETE", DRIVE + "files/" + encode(fileId) + "/permissions/" + encode(permissionId), null);
     }
 
     private Map<String, Integer> sheetIds(String fileId) throws IOException, JSONException {

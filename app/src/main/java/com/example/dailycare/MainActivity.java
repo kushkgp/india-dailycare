@@ -32,6 +32,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.example.dailycare.core.FamilyLink;
 import com.example.dailycare.core.Plan;
 import com.example.dailycare.core.Progress;
 import com.example.dailycare.core.Rules;
@@ -61,6 +62,12 @@ public class MainActivity extends Activity {
     private Ui ui;
     private LinearLayout page;
     private boolean onHome = true;
+    /** Goes up with every screen, so a late network reply is not drawn over a different one. */
+    private int screen;
+    private Runnable back;
+    /** The invitation being confirmed in Google's picker. */
+    private String pendingInvite;
+    private String pendingName;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -69,7 +76,32 @@ public class MainActivity extends Activity {
         Reminders.scheduleAll(this);
         Drive.changed(this);
         showHome();
+        if (state == null) {
+            openLink(getIntent());
+        } else {
+            pendingInvite = state.getString("invite");
+            pendingName = state.getString("inviteName");
+        }
         if (!Reminders.prefs(this).getBoolean("welcomed", false)) welcome();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        openLink(intent);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("invite", pendingInvite);
+        state.putString("inviteName", pendingName);
+    }
+
+    /** A sharing link only fills in the form. Nothing is added until the user agrees. */
+    private void openLink(Intent intent) {
+        Uri link = intent == null ? null : intent.getData();
+        if (link != null && "dailycare".equals(link.getScheme())) showFamily(link.toString());
     }
 
     @Override
@@ -87,7 +119,7 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (onHome) super.onBackPressed();
-        else showHome();
+        else back.run();
     }
 
     private void welcome() {
@@ -189,6 +221,10 @@ public class MainActivity extends Activity {
                 "Add, refill or remove", v -> showMedicines());
         menuRow(R.drawable.ic_history, R.color.violet, R.color.violet_bg, "Check-ups",
                 checkupLine(today), v -> showCheckups());
+        List<Family.Member> family = Family.members(this);
+        menuRow(R.drawable.ic_family, R.color.leaf, R.color.leaf_bg, "Family",
+                family.isEmpty() ? "Share your records or see theirs"
+                        : "Viewing " + count(family.size(), "person"), v -> showFamily(""));
     }
 
     private void showBp() {
@@ -381,14 +417,19 @@ public class MainActivity extends Activity {
 
     private void showTrends() {
         start("Progress", "Progress");
-        Rules.Targets t = targets();
-        weekSummary(t);
-        section("Trends");
+        Records records = Records.mine(this, targets());
+        weekSummary(records, System.currentTimeMillis(), "This week", "you");
+        trendCharts(records);
+        page.addView(ui.primary("Share report with doctor", v -> shareReport()), ui.spaced(16));
+    }
 
+    private void trendCharts(Records records) {
+        Rules.Targets t = records.targets;
+        section("Trends");
         LinearLayout pressure = card();
         pressure.addView(ui.text("Blood pressure", 19, R.color.text, true));
         pressure.addView(ui.text("Last 30 readings", 14, R.color.muted, false));
-        List<Db.Reading> bp = Db.get(this).readings(Db.BP, 0, 30);
+        List<Db.Reading> bp = records.readings(Db.BP, 0, 30);
         Collections.reverse(bp);
         if (bp.isEmpty()) {
             pressure.addView(ui.text("No readings yet.", 16, R.color.muted, false), ui.spaced(12));
@@ -407,14 +448,15 @@ public class MainActivity extends Activity {
             gap.leftMargin = ui.dp(8);
             legend.addView(bottom, gap);
             pressure.addView(legend, ui.spaced(10));
-            pressure.addView(ui.text("Dashed lines are your targets.", 14, R.color.muted, false), ui.spaced(6));
+            pressure.addView(ui.text(records.saved == 0 ? "Dashed lines are your targets."
+                    : "Dashed lines are their targets.", 14, R.color.muted, false), ui.spaced(6));
         }
 
         LinearLayout sugarCard = card();
         sugarCard.addView(ui.text("Fasting sugar", 19, R.color.text, true));
         sugarCard.addView(ui.text("Last 30 readings, mg/dL", 14, R.color.muted, false));
         List<Db.Reading> fasting = new ArrayList<>();
-        for (Db.Reading r : Db.get(this).readings(Db.SUGAR, 0, 500)) {
+        for (Db.Reading r : records.readings(Db.SUGAR, 0, 500)) {
             if (Rules.SugarTag.FASTING.label.equals(r.label) && fasting.size() < 30) fasting.add(r);
         }
         Collections.reverse(fasting);
@@ -426,7 +468,6 @@ public class MainActivity extends Activity {
             chart(sugarCard, new ChartView(this, series, new int[] {ui.color(R.color.amber)},
                     new int[] {t.fastingMin, t.fastingMax}));
         }
-        page.addView(ui.primary("Share report with doctor", v -> shareReport()), ui.spaced(16));
     }
 
     private void showHistory() {
@@ -619,10 +660,11 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void weekSummary(Rules.Targets t) {
+    /** The seven days up to "now", and the seven before them. */
+    private void weekSummary(Records records, long now, String title, String who) {
+        Rules.Targets t = records.targets;
         ZoneId zone = ZoneId.systemDefault();
-        long today = today();
-        long now = System.currentTimeMillis();
+        long today = Plan.epochDay(now, zone);
         // Index 0 is the last 7 days, index 1 the 7 days before them.
         List<List<int[]>> bp = new ArrayList<>();
         List<List<int[]>> sugar = new ArrayList<>();
@@ -631,7 +673,7 @@ public class MainActivity extends Activity {
             bp.add(new ArrayList<>());
             sugar.add(new ArrayList<>());
         }
-        for (Db.Reading r : Db.get(this).readings(null, now - 15 * DAY_MS, 3000)) {
+        for (Db.Reading r : records.readings(null, now - 15 * DAY_MS, 3000)) {
             long age = today - Plan.epochDay(r.ts, zone);
             if (age < 0 || age > 13) continue;
             int week = age < 7 ? 0 : 1;
@@ -645,14 +687,14 @@ public class MainActivity extends Activity {
         }
         int taken = 0;
         int expected = 0;
-        for (Db.Medicine m : Db.get(this).medicines()) {
+        for (Db.Medicine m : records.medicines) {
             int[] tally = Progress.doses(m.added, m.times, today - 6, today, now, zone,
-                    (day, minute) -> Db.get(this).dose(m.id, day, minute));
+                    (day, minute) -> records.doses.get(m.id, day, minute));
             taken += tally[0];
             expected += tally[1];
         }
 
-        section("This week");
+        section(title);
         int[] average = Progress.averageBp(bp.get(0));
         int[] before = Progress.averageBp(bp.get(1));
         String detail = average == null ? "No readings in the last 7 days."
@@ -674,7 +716,7 @@ public class MainActivity extends Activity {
                 expected == 0 ? "No doses were due yet." : taken + " of " + count(expected, "dose") + " taken");
         statusCard("Exercise", Progress.exerciseStatus(minutes[0]), minutes[0] + " of "
                 + Plan.EXERCISE_GOAL_MINUTES + " minutes\nWeek before: " + minutes[1] + " minutes");
-        page.addView(ui.text("This is a guide from what you recorded, not a diagnosis.", 14,
+        page.addView(ui.text("This is a guide from what " + who + " recorded, not a diagnosis.", 14,
                 R.color.muted, false), ui.spaced(8));
     }
 
@@ -829,23 +871,28 @@ public class MainActivity extends Activity {
                 ui.spaced(8));
         status.addView(ui.secondary("Replace the sheet with this phone's records", v -> confirm(
                 "Overwrite the records in the sheet?", () -> saveToDrive(true))), ui.spaced(8));
-        status.addView(ui.secondary("Change account or folder", v -> pickFolder()), ui.spaced(8));
-        status.addView(ui.danger("Disconnect", v -> {
+        status.addView(ui.secondary("Change account or folder",
+                v -> unlessShared(this::pickFolder)), ui.spaced(8));
+        status.addView(ui.danger("Disconnect", v -> unlessShared(() -> {
             Drive.disconnect(this);
             showDrive();
-        }), ui.spaced(8));
+        })), ui.spaced(8));
     }
 
     private void pickFolder() {
-        Identity.getAuthorizationClient(this).authorize(GoogleAuth.pickFolder())
+        authorize(GoogleAuth.pickFolder(), PICK_FOLDER);
+    }
+
+    private void authorize(AuthorizationRequest request, int code) {
+        Identity.getAuthorizationClient(this).authorize(request)
                 .addOnSuccessListener(this, result -> {
                     if (!result.hasResolution()) {
-                        folderPicked(result);
+                        picked(code, result);
                         return;
                     }
                     try {
                         startIntentSenderForResult(result.getPendingIntent().getIntentSender(),
-                                PICK_FOLDER, null, 0, 0, 0);
+                                code, null, 0, 0, 0);
                     } catch (IntentSender.SendIntentException e) {
                         message("Google sign-in could not be opened.");
                     }
@@ -853,12 +900,17 @@ public class MainActivity extends Activity {
                 .addOnFailureListener(this, e -> signInFailed(e));
     }
 
+    private void picked(int code, AuthorizationResult result) {
+        if (code == PICK_SHEET) sheetPicked(result);
+        else folderPicked(result);
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != PICK_FOLDER || data == null) return;
+        if ((requestCode != PICK_FOLDER && requestCode != PICK_SHEET) || data == null) return;
         try {
-            folderPicked(Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data));
+            picked(requestCode, Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data));
         } catch (ApiException e) {
             signInFailed(e);
         }
@@ -902,13 +954,32 @@ public class MainActivity extends Activity {
 
     /** Runs a network task off the main thread, then hands its result back. */
     private void inBackground(DriveTask task, java.util.function.Consumer<String> then) {
+        inBackground(task, Drive::explain, then);
+    }
+
+    private void inBackground(DriveTask task, java.util.function.Function<Exception, String> explain,
+                              java.util.function.Consumer<String> then) {
         toast("Contacting Google Drive...");
+        run(task, explain, then);
+    }
+
+    /** The same without a notice, for updates the user did not ask for. Dropped if they moved on. */
+    private void quietly(DriveTask task, java.util.function.Function<Exception, String> explain,
+                         java.util.function.Consumer<String> then) {
+        int from = screen;
+        run(task, explain, problem -> {
+            if (from == screen) then.accept(problem);
+        });
+    }
+
+    private void run(DriveTask task, java.util.function.Function<Exception, String> explain,
+                     java.util.function.Consumer<String> then) {
         new Thread(() -> {
             String result;
             try {
                 result = task.run();
             } catch (IOException | JSONException e) {
-                result = Drive.explain(e);
+                result = explain.apply(e);
             } catch (RuntimeException e) {
                 result = "The sheet has records the app cannot use. Nothing on the phone was changed.";
             }
@@ -967,6 +1038,287 @@ public class MainActivity extends Activity {
             else toast("Records restored");
             showDrive();
         });
+    }
+
+    private void unlessShared(Runnable action) {
+        if (!Drive.config(this).getBoolean("shared", false)) {
+            action.run();
+            return;
+        }
+        confirm("People you shared with can still open the current sheet. To stop them, first use "
+                + "Family > Stop sharing. Continue anyway?", action);
+    }
+
+    // ---------- Family ----------
+
+    private static final int PICK_SHEET = 8;
+
+    private void showFamily(String pasted) {
+        start("Family", null);
+        List<Family.Member> members = Family.members(this);
+        if (!members.isEmpty() && pasted.isEmpty()) {
+            section("Records you can see");
+            for (Family.Member m : members) {
+                menuRow(R.drawable.ic_family, R.color.leaf, R.color.leaf_bg, m.name, "Progress and trends",
+                        v -> showMember(m));
+            }
+        }
+
+        section("Add a family member");
+        LinearLayout add = card();
+        banner(add, "Ask them to open Family on their phone and share with your Google account. "
+                + "Then paste their message here.", R.color.blue, R.color.blue_bg);
+        EditText link = field(add, "Their message or link", "Paste it here",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        link.setMaxLines(4);
+        link.setText(pasted);
+        EditText name = field(add, "What you call them (optional)", "Amma, Appa, ...",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        add.addView(ui.primary("Add family member", v -> addMember(link.getText().toString(),
+                name.getText().toString().trim())), ui.spaced(18));
+
+        if (pasted.isEmpty()) shareMine();
+    }
+
+    private void shareMine() {
+        section("Share my records");
+        LinearLayout form = card();
+        if (!Drive.enabled(this)) {
+            form.addView(ui.text("Sharing uses your Google Drive sheet. Connect it first, then come back here.",
+                    16, R.color.muted, false));
+            form.addView(ui.primary("Set up Google Drive", v -> showDrive()), ui.spaced(14));
+            return;
+        }
+        banner(form, "They can view everything in your sheet, including stress notes. They cannot change it.",
+                R.color.blue, R.color.blue_bg);
+        EditText from = field(form, "Your name", "As they know you",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        from.setText(Family.store(this).getString("myName", ""));
+        EditText email = field(form, "Their Google account email", "name@gmail.com",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        form.addView(ui.primary("Share with them", v -> share(from.getText().toString().trim(),
+                email.getText().toString().trim())), ui.spaced(18));
+
+        LinearLayout list = card();
+        list.addView(ui.text("Who can see your records", 18, R.color.text, true));
+        TextView checking = ui.text("Checking...", 15, R.color.muted, false);
+        list.addView(checking, ui.spaced(8));
+        List<Family.Viewer> viewers = new ArrayList<>();
+        quietly(() -> {
+            viewers.addAll(Family.viewers(this));
+            return null;
+        }, Drive::explain, problem -> {
+            if (problem != null) {
+                checking.setText(problem);
+                return;
+            }
+            checking.setText(viewers.isEmpty() ? "No one yet." : "");
+            if (!viewers.isEmpty()) checking.setVisibility(View.GONE);
+            for (Family.Viewer viewer : viewers) {
+                list.addView(ui.text(viewer.email, 16, R.color.text, false), ui.spaced(12));
+                list.addView(ui.secondary("Send the message again", v -> sendInvite(viewer.email)),
+                        ui.spaced(6));
+                Button stop = ui.danger("Stop sharing", v -> confirm("Stop sharing with " + viewer.email + "?",
+                        () -> inBackground(() -> {
+                            Family.stopSharing(this, viewer.permissionId);
+                            return null;
+                        }, failed -> {
+                            if (failed != null) message(failed);
+                            showFamily("");
+                        })));
+                stop.setContentDescription("Stop sharing with " + viewer.email);
+                list.addView(stop, ui.spaced(6));
+            }
+        });
+    }
+
+    private void share(String name, String email) {
+        if (name.isEmpty() || !email.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")) {
+            toast("Please enter your name and their Google email");
+            return;
+        }
+        if (email.equalsIgnoreCase(Drive.config(this).getString("account", ""))) {
+            toast("That is your own account. Enter their email.");
+            return;
+        }
+        Family.store(this).edit().putString("myName", name).apply();
+        confirm("Let " + email + " view your health records?", () -> inBackground(
+                () -> Family.share(this, email), problem -> {
+                    if (problem != null) {
+                        message(problem);
+                        return;
+                    }
+                    showFamily("");
+                    sendInvite(email);
+                }));
+    }
+
+    private void sendInvite(String email) {
+        String file = Drive.config(this).getString("file", null);
+        if (file == null) return;
+        String text = FamilyLink.message(Family.store(this).getString("myName", ""), email, file);
+        Intent send = new Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, text);
+        startActivity(Intent.createChooser(send, "Send to your family member"));
+    }
+
+    private void addMember(String pasted, String name) {
+        FamilyLink.Invite invite = FamilyLink.parse(pasted);
+        if (invite == null) {
+            message(FamilyLink.isFolderLink(pasted)
+                    ? "A folder link is not enough. Ask them to open Family on their phone and share with "
+                            + "your Google account, then paste the message they send."
+                    : "That does not look like a Daily Care sharing message.");
+            return;
+        }
+        if (invite.fileId.equals(Drive.config(this).getString("file", null))) {
+            message("That is the link to your own records.");
+            return;
+        }
+        pendingInvite = pasted;
+        pendingName = !name.isEmpty() ? name : !invite.name.isEmpty() ? invite.name : "Family member";
+        authorize(GoogleAuth.pickSheet(invite.fileId), PICK_SHEET);
+    }
+
+    private void sheetPicked(AuthorizationResult result) {
+        FamilyLink.Invite invite = FamilyLink.parse(pendingInvite);
+        Bundle extra = result.getTokenResponseParams();
+        String picked = extra == null ? null : extra.getString("picked_file_ids");
+        String token = result.getAccessToken();
+        if (invite == null || picked == null || token == null
+                || !java.util.Arrays.asList(picked.split(",")).contains(invite.fileId)) {
+            message("Their sheet was not chosen. Use the Google account they shared with.");
+            return;
+        }
+        memberPicked(invite, pendingName, token);
+    }
+
+    void memberPicked(FamilyLink.Invite invite, String name, String token) {
+        inBackground(() -> {
+            Family.add(this, invite, name, token);
+            return null;
+        }, Family::explain, problem -> {
+            if (problem != null) {
+                message(problem);
+                return;
+            }
+            pendingInvite = null;
+            for (Family.Member m : Family.members(this)) {
+                if (m.id.equals(invite.fileId)) showMember(m);
+            }
+            offerToStopReminders();
+        });
+    }
+
+    /** Someone who installed the app only to look in on family does not need their own reminders. */
+    private void offerToStopReminders() {
+        if (Family.store(this).getBoolean("askedReminders", false)) return;
+        if (!Db.get(this).readings(null, 0, 1).isEmpty() || !Db.get(this).medicines().isEmpty()) return;
+        Family.store(this).edit().putBoolean("askedReminders", true).apply();
+        new AlertDialog.Builder(this)
+                .setTitle("Your own reminders")
+                .setMessage("Only here to see family records? You can turn off the health reminders on "
+                        + "this phone.")
+                .setPositiveButton("Turn off", (d, w) -> {
+                    for (Reminders.Daily daily : Reminders.Daily.values()) {
+                        Reminders.set(this, daily, false, Reminders.minute(this, daily));
+                    }
+                })
+                .setNegativeButton("Keep them", null)
+                .show();
+    }
+
+    /** Shows the saved copy at once, then updates it. */
+    private void showMember(Family.Member m) {
+        JSONObject shown = Family.cached(this, m.id);
+        drawMember(m, shown, shown == null ? "Loading..." : null);
+        String before = String.valueOf(shown);
+        JSONObject[] latest = new JSONObject[1];
+        quietly(() -> {
+            latest[0] = Family.refresh(this, m);
+            return null;
+        }, Family::explain, problem -> {
+            if (problem != null) drawMember(m, Family.cached(this, m.id), problem);
+            else if (!before.equals(latest[0].toString())) drawMember(m, latest[0], null);
+        });
+    }
+
+    private void drawMember(Family.Member m, JSONObject tabs, String note) {
+        start(m.name, null);
+        back = () -> showFamily("");
+        if (note != null) banner(page, note, R.color.warn, R.color.warn_bg);
+        Records records = null;
+        try {
+            if (tabs != null) records = Records.from(tabs);
+        } catch (JSONException e) {
+            banner(page, Family.explain(e), R.color.warn, R.color.warn_bg);
+        }
+        if (records != null) {
+            long now = System.currentTimeMillis();
+            // Judge the week as of their last update, so a quiet phone is not counted as missed doses.
+            long asOf = records.saved > 0 ? Math.min(records.saved, now) : now;
+            page.addView(ui.text("Last update " + stamp(asOf), 15, R.color.muted, false), ui.spaced(4));
+            if (now - asOf > 2 * DAY_MS) {
+                banner(page, "Nothing new for more than two days. Check that they are well and that their "
+                        + "phone is online.", R.color.warn, R.color.warn_bg);
+            }
+            latest(records);
+            weekSummary(records, asOf, "7 days up to " + date(Plan.epochDay(asOf, ZoneId.systemDefault())),
+                    "they");
+            trendCharts(records);
+            checkupSummary(records);
+            recent(records);
+        }
+        Button refresh = ui.secondary("Update now", v -> showMember(m));
+        page.addView(refresh, ui.spaced(16));
+        Button remove = ui.danger("Remove from this phone", v -> confirm("Remove " + m.name
+                + " from this phone?", () -> {
+            Family.remove(this, m.id);
+            showFamily("");
+        }));
+        page.addView(remove, ui.spaced(8));
+    }
+
+    private void latest(Records records) {
+        section("Latest");
+        LinearLayout card = card();
+        StringBuilder out = new StringBuilder();
+        for (String kind : new String[] {Db.BP, Db.SUGAR, Db.EXERCISE, Db.STRESS}) {
+            List<Db.Reading> last = records.readings(kind, 0, 1);
+            if (last.isEmpty()) continue;
+            if (out.length() > 0) out.append('\n');
+            out.append(describe(last.get(0)));
+        }
+        card.addView(ui.text(out.length() == 0 ? "Nothing recorded yet." : out.toString(), 16,
+                R.color.text, false));
+    }
+
+    private void checkupSummary(Records records) {
+        section("Check-ups");
+        LinearLayout card = card();
+        long today = today();
+        for (Progress.Check check : Progress.Check.values()) {
+            long[] entry = records.checkups.get(check);
+            String state = "No date";
+            if (entry != null && entry[0] >= 0) {
+                long due = Progress.dueDay(entry[0], (int) entry[1]);
+                state = due < today ? "Overdue since " + date(due) : "Next by " + date(due);
+            }
+            card.addView(ui.text(check.label + "\n" + state, 15, R.color.text, false),
+                    ui.spaced(card.getChildCount() == 0 ? 0 : 10));
+        }
+    }
+
+    private void recent(Records records) {
+        section("Recent entries");
+        LinearLayout card = card();
+        List<Db.Reading> list = records.readings(null, 0, 20);
+        if (list.isEmpty()) card.addView(ui.text("Nothing recorded yet.", 16, R.color.muted, false));
+        for (Db.Reading r : list) {
+            card.addView(ui.text(describe(r), 15, R.color.text, false),
+                    ui.spaced(card.getChildCount() == 0 ? 0 : 8));
+        }
     }
 
     private void message(String text) {
@@ -1111,18 +1463,20 @@ public class MainActivity extends Activity {
     private void start(String title, String tab) {
         handler.removeCallbacksAndMessages(null);
         onHome = title == null;
+        screen++;
+        back = this::showHome;
         LinearLayout root = ui.column();
         root.setBackgroundColor(ui.color(R.color.bg));
 
         if (title != null) {
             LinearLayout bar = ui.row();
             bar.setPadding(ui.dp(8), ui.dp(8), ui.dp(16), ui.dp(4));
-            ImageView back = ui.icon(R.drawable.ic_back, R.color.text);
-            back.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12));
-            back.setContentDescription("Back");
-            back.setBackground(ui.touchable(ui.shape(R.color.bg, 24)));
-            back.setOnClickListener(v -> showHome());
-            bar.addView(back, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
+            ImageView arrow = ui.icon(R.drawable.ic_back, R.color.text);
+            arrow.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12));
+            arrow.setContentDescription("Back");
+            arrow.setBackground(ui.touchable(ui.shape(R.color.bg, 24)));
+            arrow.setOnClickListener(v -> back.run());
+            bar.addView(arrow, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
             TextView heading = ui.text(title, 22, R.color.text, true);
             heading.setPadding(ui.dp(8), 0, 0, 0);
             bar.addView(heading);

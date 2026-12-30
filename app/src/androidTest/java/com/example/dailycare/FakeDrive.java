@@ -13,10 +13,20 @@ final class FakeDrive implements DriveSheets.Transport {
     final Map<String, JSONArray> sheets = new LinkedHashMap<>();
     private final Map<String, Integer> ids = new LinkedHashMap<>();
     private boolean created;
+    private JSONObject shared;
+    /** As Google answers once the owner has stopped sharing. */
+    volatile boolean revoked;
 
     @Override
     public synchronized DriveSheets.Response send(String method, String url, String token, String body) {
         try {
+            if (revoked && url.contains("sheets.googleapis.com")) {
+                return new DriveSheets.Response(403, "{\"error\":{\"status\":\"PERMISSION_DENIED\"}}");
+            }
+            if (method.equals("DELETE")) {
+                shared = null;
+                return new DriveSheets.Response(204, "");
+            }
             return new DriveSheets.Response(200, handle(method, URLDecoder.decode(url, "UTF-8"), body).toString());
         } catch (Exception e) {
             return new DriveSheets.Response(400, e.toString());
@@ -39,6 +49,18 @@ final class FakeDrive implements DriveSheets.Transport {
                         new JSONObject().put("title", name).put("sheetId", (int) ids.get(name))));
             }
             return new JSONObject().put("sheets", list);
+        }
+        if (url.contains("/permissions")) {
+            if (method.equals("POST")) {
+                shared = new JSONObject(body).put("id", "perm1");
+                return shared;
+            }
+            JSONArray list = new JSONArray().put(new JSONObject().put("id", "me").put("role", "owner"));
+            if (shared != null) list.put(shared);
+            return new JSONObject().put("permissions", list);
+        }
+        if (url.contains("/about?")) {
+            return new JSONObject().put("user", new JSONObject().put("emailAddress", "son@example.com"));
         }
         if (method.equals("POST")) {
             created = true;

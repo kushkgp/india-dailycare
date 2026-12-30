@@ -122,12 +122,12 @@ final class Drive {
                 .putString("account", email).apply();
     }
 
-    private interface Task<T> {
+    interface Task<T> {
         T run(DriveSheets drive) throws IOException, JSONException;
     }
 
     /** Runs a task with a token, and once more with a fresh one if Google rejects the first. */
-    private static <T> T withDrive(Context c, Task<T> task) throws IOException, JSONException {
+    static <T> T withDrive(Context c, Task<T> task) throws IOException, JSONException {
         String email = config(c).getString("account", "");
         String token = tokens.get(c, email);
         try {
@@ -140,7 +140,7 @@ final class Drive {
     }
 
     /** The data sheet in the chosen folder, or null if there is none yet. */
-    private static String sheet(Context c, DriveSheets drive) throws IOException, JSONException {
+    static String sheet(Context c, DriveSheets drive) throws IOException, JSONException {
         String folder = config(c).getString("folder", "");
         String id = config(c).getString("file", null);
         if (id != null) {

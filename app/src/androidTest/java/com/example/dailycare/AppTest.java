@@ -65,6 +65,8 @@ public class AppTest {
         db.delete("dose", null, null);
         Reminders.prefs(context).edit().clear().putBoolean("welcomed", true).commit();
         Drive.config(context).edit().clear().commit();
+        for (Family.Member m : Family.members(context)) Family.remove(context, m.id);
+        Family.store(context).edit().clear().commit();
         context.getSystemService(NotificationManager.class).cancelAll();
     }
 
@@ -322,6 +324,102 @@ public class AppTest {
             Drive.flush(context).get();
             Drive.transport = realTransport;
             Drive.tokens = realTokens;
+        }
+    }
+
+    @Test
+    public void familyCanViewSharedRecords() throws Exception {
+        FakeDrive fake = new FakeDrive();
+        DriveSheets.Transport realTransport = Drive.transport;
+        Drive.Tokens realTokens = Drive.tokens;
+        Drive.transport = fake;
+        Drive.tokens = (c, email) -> "token";
+        try {
+            // The person sharing.
+            Db db = Db.get(context);
+            for (int i = 0; i < 3; i++) db.addReading(Db.BP, 135, 85, 72, "");
+            db.addReading(Db.SUGAR, 112, 0, 0, "Fasting");
+            db.addReading(Db.STRESS, 3, 0, 0, "private note");
+            db.addMedicine("Metformin 500", "08:00,20:00", 1, 30);
+            Drive.choose(context, "folder1", "Health", "amma@example.com");
+            Drive.config(context).edit().putBoolean("enabled", true).commit();
+
+            assertNull(Family.share(context, "son@example.com"));
+            assertEquals("son@example.com", Family.viewers(context).get(0).email);
+            launch();
+            press("Family, Share your records or see theirs");
+            eventually(() -> onView(withText("son@example.com")).perform(scrollTo())
+                    .check(matches(isDisplayed())));
+            shot("18-share");
+            Family.stopSharing(context, Family.viewers(context).get(0).permissionId);
+            assertEquals(0, Family.viewers(context).size());
+            scenario.close();
+
+            // The person viewing, on a phone with no records of its own.
+            Drive.disconnect(context);
+            Drive.flush(context).get();
+            SQLiteDatabase raw = db.getWritableDatabase();
+            raw.delete("reading", null, null);
+            raw.delete("medicine", null, null);
+            raw.delete("dose", null, null);
+
+            launch();
+            com.example.dailycare.core.FamilyLink.Invite invite = com.example.dailycare.core.FamilyLink.parse(
+                    com.example.dailycare.core.FamilyLink.message("Amma", "son@example.com", "file1"));
+            scenario.onActivity(activity -> activity.memberPicked(invite, "Amma", "token"));
+            eventually(() -> onView(withText("Your own reminders")).inRoot(isDialog())
+                    .check(matches(isDisplayed())));
+            dialogButton("Turn off");
+            assertEquals(false, Reminders.enabled(context, Reminders.Daily.BP_MORNING));
+            assertEquals("son@example.com", Family.members(context).get(0).account);
+            Records records = Records.from(Family.cached(context, "file1"));
+            assertEquals(5, records.readings(null, 0, 100).size());
+            assertEquals("", records.readings(Db.STRESS, 0, 1).get(0).label);
+            // Their records never enter this phone's own.
+            assertEquals(0, Db.get(context).readings(null, 0, 10).size());
+            shot("19-family-member");
+            onView(withContentDescription("Blood pressure: Watch")).perform(scrollTo())
+                    .check(matches(isDisplayed()));
+            shot("20-family-week");
+
+            fake.revoked = true;
+            tap("Update now");
+            eventually(() -> onView(withText(containsString("no longer open"))).perform(scrollTo())
+                    .check(matches(isDisplayed())));
+            assertNull(Family.cached(context, "file1"));
+        } finally {
+            Drive.disconnect(context);
+            Drive.flush(context).get();
+            Drive.transport = realTransport;
+            Drive.tokens = realTokens;
+        }
+    }
+
+    @Test
+    public void sharingLinkFillsInTheForm() {
+        android.content.Intent link = new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse("dailycare://family?s=file1&n=Amma"))
+                .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+                .setPackage(context.getPackageName());
+        assertNotNull(context.getPackageManager().resolveActivity(link, 0));
+        scenario = ActivityScenario.launch(link.setClass(context, MainActivity.class));
+        onView(withTagValue(equalTo((Object) "Their message or link"))).perform(scrollTo())
+                .check(matches(withText("dailycare://family?s=file1&n=Amma")));
+        shot("21-family-link");
+        // Nothing is added without the user agreeing.
+        assertEquals(0, Family.members(context).size());
+    }
+
+    private void eventually(Runnable check) {
+        long until = SystemClock.elapsedRealtime() + 20_000;
+        while (true) {
+            try {
+                check.run();
+                return;
+            } catch (RuntimeException | AssertionError e) {
+                if (SystemClock.elapsedRealtime() > until) throw e;
+                SystemClock.sleep(300);
+            }
         }
     }
 
