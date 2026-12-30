@@ -817,6 +817,10 @@ public class MainActivity extends Activity {
         long saved = p.getLong("saved", 0);
         status.addView(ui.text(saved == 0 ? "Not saved yet." : "Last saved " + stamp(saved),
                 15, R.color.muted, false), ui.spaced(4));
+        if (Drive.pending(this)) {
+            status.addView(ui.text("Some changes are waiting to be saved.", 15, R.color.warn, false),
+                    ui.spaced(4));
+        }
         String problem = p.getString("error", null);
         if (problem != null) banner(status, problem, R.color.danger, R.color.danger_bg);
         status.addView(ui.primary("Save now", v -> saveToDrive(false)), ui.spaced(14));

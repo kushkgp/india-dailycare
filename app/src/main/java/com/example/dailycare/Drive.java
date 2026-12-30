@@ -23,6 +23,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Keeps a copy of the records in the user's Google Sheet. The phone's database stays the working
@@ -51,15 +56,48 @@ final class Drive {
         return id;
     }
 
-    /** Call after any change to the records. The system runs the save when a network is available. */
+    private static final long SETTLE_MS = 2_000;
+    private static final Object QUEUE = new Object();
+    private static final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
+    private static ScheduledFuture<?> waiting;
+
+    /**
+     * Call after any change to the records. The app saves a moment later, once edits have settled.
+     * A system job is also queued, which covers being offline or the app being closed first.
+     */
     static void changed(Context c) {
         if (!enabled(c)) return;
-        JobInfo job = new JobInfo.Builder(JOB_ID, new ComponentName(c, SyncJob.class))
+        Context app = c.getApplicationContext();
+        synchronized (QUEUE) {
+            config(app).edit().putLong("changes", config(app).getLong("changes", 0) + 1).apply();
+            if (waiting != null) waiting.cancel(false);
+            waiting = worker.schedule(() -> {
+                saveIfPending(app);
+            }, SETTLE_MS, TimeUnit.MILLISECONDS);
+        }
+        JobInfo job = new JobInfo.Builder(JOB_ID, new ComponentName(app, SyncJob.class))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setMinimumLatency(3_000)
+                .setMinimumLatency(10_000)
                 .setPersisted(true)
                 .build();
-        c.getSystemService(JobScheduler.class).schedule(job);
+        app.getSystemService(JobScheduler.class).schedule(job);
+    }
+
+    /** True when something changed since the last successful save. */
+    static boolean pending(Context c) {
+        return config(c).getLong("changes", 0) != config(c).getLong("savedChanges", 0);
+    }
+
+    static synchronized String saveIfPending(Context c) {
+        return enabled(c) && pending(c) ? save(c, false) : null;
+    }
+
+    /** Saves any waiting changes without the usual pause. */
+    static Future<?> flush(Context c) {
+        Context app = c.getApplicationContext();
+        return worker.submit(() -> {
+            saveIfPending(app);
+        });
     }
 
     static void disconnect(Context c) {
@@ -162,6 +200,8 @@ final class Drive {
     /** Saves everything. Returns null on success, otherwise a message. Not for the main thread. */
     static synchronized String save(Context c, boolean force) {
         String problem;
+        // Changes made while this save is running stay marked as waiting.
+        long upTo = config(c).getLong("changes", 0);
         try {
             JSONObject tabs = snapshot(c).put("Meta", new JSONArray()
                     .put(row("writer", writer(c))).put(row("saved", System.currentTimeMillis())));
@@ -184,7 +224,9 @@ final class Drive {
             problem = explain(e);
         }
         SharedPreferences.Editor edit = config(c).edit();
-        if (problem == null) edit.remove("error").putLong("saved", System.currentTimeMillis());
+        if (problem == null) {
+            edit.remove("error").putLong("saved", System.currentTimeMillis()).putLong("savedChanges", upTo);
+        }
         else edit.putString("error", problem);
         edit.apply();
         return problem;

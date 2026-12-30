@@ -12,7 +12,7 @@ public class SyncJob extends JobService {
                 jobFinished(params, false);
                 return;
             }
-            String problem = Drive.save(this, false);
+            String problem = Drive.saveIfPending(this);
             // Only a lost connection is worth retrying; other problems need the user.
             jobFinished(params, Drive.NO_CONNECTION.equals(problem));
         }).start();

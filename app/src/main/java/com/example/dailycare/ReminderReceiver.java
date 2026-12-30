@@ -11,6 +11,9 @@ import com.example.dailycare.core.Plan;
 import com.example.dailycare.core.Tips;
 
 import java.time.ZoneId;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 public class ReminderReceiver extends BroadcastReceiver {
     @Override
@@ -19,6 +22,7 @@ public class ReminderReceiver extends BroadcastReceiver {
             long medId = intent.getLongExtra("med", -1);
             Db.get(c).recordDose(medId, intent.getLongExtra("day", 0), intent.getIntExtra("minute", 0), true);
             c.getSystemService(NotificationManager.class).cancel(intent.getIntExtra("code", 0));
+            finishAfterSaving(c);
             return;
         }
         if (!Reminders.ACTION_FIRE.equals(intent.getAction())) return;
@@ -66,6 +70,21 @@ public class ReminderReceiver extends BroadcastReceiver {
         } else if ("recheck".equals(type)) {
             show(c, code, builder(c, "Check your sugar again", "15 minutes have passed. It should be 70 or more."));
         }
+    }
+
+    /** Keeps the app awake for a few seconds so the change can reach Google Drive. */
+    private void finishAfterSaving(Context c) {
+        if (!Drive.enabled(c)) return;
+        PendingResult result = goAsync();
+        new Thread(() -> {
+            try {
+                Drive.flush(c).get(8, TimeUnit.SECONDS);
+            } catch (InterruptedException | ExecutionException | TimeoutException e) {
+                // The queued system job will try again.
+            } finally {
+                result.finish();
+            }
+        }).start();
     }
 
     private Notification.Builder builder(Context c, String title, String text) {

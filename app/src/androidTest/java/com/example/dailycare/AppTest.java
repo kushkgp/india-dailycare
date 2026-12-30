@@ -299,6 +299,40 @@ public class AppTest {
         }
     }
 
+    @Test
+    public void changesAreSavedWithoutPressingSaveNow() throws Exception {
+        FakeDrive fake = new FakeDrive();
+        DriveSheets.Transport realTransport = Drive.transport;
+        Drive.Tokens realTokens = Drive.tokens;
+        Drive.transport = fake;
+        Drive.tokens = (c, email) -> "token";
+        try {
+            Drive.choose(context, "folder1", "Health", "someone@example.com");
+            Drive.config(context).edit().putBoolean("enabled", true).commit();
+
+            Db.get(context).addReading(Db.BP, 128, 78, 70, "");
+            waitForRows(fake, 2);
+            // A later change is saved too.
+            Db.get(context).addReading(Db.SUGAR, 110, 0, 0, "Fasting");
+            waitForRows(fake, 3);
+            Drive.flush(context).get();
+            assertEquals(false, Drive.pending(context));
+        } finally {
+            Drive.disconnect(context);
+            Drive.flush(context).get();
+            Drive.transport = realTransport;
+            Drive.tokens = realTokens;
+        }
+    }
+
+    private void waitForRows(FakeDrive fake, int wanted) {
+        long until = SystemClock.elapsedRealtime() + 20_000;
+        while (fake.rows("Readings") != wanted && SystemClock.elapsedRealtime() < until) {
+            SystemClock.sleep(250);
+        }
+        assertEquals("Readings were not saved on their own", wanted, fake.rows("Readings"));
+    }
+
     /** Waits for a real alarm, then presses the Taken button on the notification. */
     @Test
     public void tabletReminderArrives() throws Exception {

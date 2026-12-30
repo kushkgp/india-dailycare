@@ -15,12 +15,18 @@ final class FakeDrive implements DriveSheets.Transport {
     private boolean created;
 
     @Override
-    public DriveSheets.Response send(String method, String url, String token, String body) {
+    public synchronized DriveSheets.Response send(String method, String url, String token, String body) {
         try {
             return new DriveSheets.Response(200, handle(method, URLDecoder.decode(url, "UTF-8"), body).toString());
         } catch (Exception e) {
             return new DriveSheets.Response(400, e.toString());
         }
+    }
+
+    /** Rows in a tab, counting the header. */
+    synchronized int rows(String tab) {
+        JSONArray rows = sheets.get(tab);
+        return rows == null ? 0 : rows.length();
     }
 
     private JSONObject handle(String method, String url, String body) throws JSONException {
