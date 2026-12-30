@@ -265,9 +265,24 @@ final class Drive {
         JSONArray readings = new JSONArray().put(row("When", "Type",
                 "Value 1 (top BP, sugar, minutes, stress)", "Value 2 (bottom BP)", "Value 3 (pulse)",
                 "Note or tag", "Id", "Time ms"));
-        for (Db.Reading r : db.readings(null, 0, 100_000)) {
+        List<Db.Reading> records = db.readings(null, 0, 100_000);
+        java.util.TreeMap<LocalDate, long[]> daily = new java.util.TreeMap<>();
+        for (Db.Reading r : records) {
             readings.put(row(when.format(new Date(r.ts)), r.kind, r.v1, r.v2, r.v3,
                     r.label == null ? "" : r.label, r.id, r.ts));
+            LocalDate day = new Date(r.ts).toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalDate();
+            long[] a = daily.computeIfAbsent(day, ignored -> new long[8]);
+            if (Db.BP.equals(r.kind)) { a[0] += r.v1; a[1] += r.v2; a[2]++; }
+            else if (Db.SUGAR.equals(r.kind)) { a[3] += r.v1; a[4]++; }
+            else if (Db.EXERCISE.equals(r.kind)) a[5] += r.v1;
+            else if (Db.STRESS.equals(r.kind)) { a[6] += r.v1; a[7]++; }
+        }
+        JSONArray progress = new JSONArray().put(row("Date", "Top BP (avg)", "Bottom BP (avg)",
+                "Sugar mg/dL (avg, all times)", "Exercise (min)", "Stress (avg)"));
+        for (Map.Entry<LocalDate, long[]> entry : daily.entrySet()) {
+            long[] a = entry.getValue();
+            progress.put(row(entry.getKey().toString(), average(a[0], a[2]), average(a[1], a[2]),
+                    average(a[3], a[4]), a[5] == 0 ? "" : a[5], average(a[6], a[7])));
         }
 
         JSONArray tablets = new JSONArray().put(row("Name", "Times", "Per dose", "In hand", "Id", "Added ms"));
@@ -295,8 +310,12 @@ final class Drive {
             if (isSetting(e.getKey())) settings.put(row(e.getKey(), e.getValue()));
         }
 
-        return new JSONObject().put("Readings", readings).put("Tablets", tablets).put("Doses", doses)
+        return new JSONObject().put("Progress", progress).put("Readings", readings).put("Tablets", tablets).put("Doses", doses)
                 .put("Checkups", checkups).put("Settings", settings);
+    }
+
+    private static Object average(long sum, long count) {
+        return count == 0 ? "" : Math.round(10.0 * sum / count) / 10.0;
     }
 
     private static boolean isSetting(String key) {

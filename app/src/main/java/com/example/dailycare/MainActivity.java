@@ -427,6 +427,7 @@ public class MainActivity extends Activity {
                     new int[] {t.fastingMin, t.fastingMax}));
         }
         page.addView(ui.primary("Share report with doctor", v -> shareReport()), ui.spaced(16));
+        page.addView(ui.secondary("Share live family link", v -> shareLiveLink()), ui.spaced(12));
     }
 
     private void showHistory() {
@@ -824,6 +825,7 @@ public class MainActivity extends Activity {
         String problem = p.getString("error", null);
         if (problem != null) banner(status, problem, R.color.danger, R.color.danger_bg);
         status.addView(ui.primary("Save now", v -> saveToDrive(false)), ui.spaced(14));
+        status.addView(ui.secondary("Share live family link", v -> shareLiveLink()), ui.spaced(8));
         status.addView(ui.secondary("Restore from Drive", v -> confirm(
                 "Replace the records on this phone with those in the sheet?", this::restoreFromDrive)),
                 ui.spaced(8));
@@ -834,6 +836,48 @@ public class MainActivity extends Activity {
             Drive.disconnect(this);
             showDrive();
         }), ui.spaced(8));
+    }
+
+    private void shareLiveLink() {
+        if (!Drive.enabled(this)) {
+            new AlertDialog.Builder(this).setTitle("Connect Google Drive first")
+                    .setMessage("A live link needs the Google Sheet created by Drive sync.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Google Drive", (d, w) -> showDrive()).show();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("Share live Google Sheet?")
+                .setMessage("The link opens your entire Daily Care data sheet, including tablet names, "
+                        + "readings and any stress notes. The sheet updates when your phone syncs. "
+                        + "Viewers need access in Google Drive. You can manage access in the sheet.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Continue", (d, w) -> {
+                    String[] link = new String[1];
+                    inBackground(() -> {
+                        String problem = Drive.save(this, false);
+                        if (problem != null) return problem;
+                        String id = Drive.config(this).getString("file", null);
+                        if (id == null) return "The data sheet could not be found.";
+                        link[0] = new Uri.Builder().scheme("https").authority("docs.google.com")
+                                .appendPath("spreadsheets").appendPath("d").appendPath(id)
+                                .appendPath("edit").build().toString();
+                        return null;
+                    }, problem -> {
+                        if (problem != null) { message(problem); return; }
+                        String url = link[0];
+                        new AlertDialog.Builder(this).setTitle("Live sheet ready")
+                                .setMessage("If your viewer does not already have access, open the sheet "
+                                        + "and use Google's Share option to give them viewer access.")
+                                .setNegativeButton("Open sheet", (a, b) -> {
+                                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+                                    catch (ActivityNotFoundException e) { toast("No app can open the sheet."); }
+                                })
+                                .setPositiveButton("Share link", (a, b) -> {
+                                    Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                                            .putExtra(Intent.EXTRA_TEXT, "My live Daily Care progress: " + url);
+                                    startActivity(Intent.createChooser(send, "Share live sheet"));
+                                }).show();
+                    });
+                }).show();
     }
 
     private void pickFolder() {

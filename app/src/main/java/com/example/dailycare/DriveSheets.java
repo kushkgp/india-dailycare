@@ -20,7 +20,7 @@ import java.util.Map;
 final class DriveSheets {
 
     static final String FILE_NAME = "Daily Care data";
-    static final String[] TABS = {"Readings", "Tablets", "Doses", "Checkups", "Settings", "Meta"};
+    static final String[] TABS = {"Readings", "Tablets", "Doses", "Checkups", "Settings", "Meta", "Progress"};
 
     private static final String DRIVE = "https://www.googleapis.com/drive/v3/";
     private static final String SHEETS = "https://sheets.googleapis.com/v4/spreadsheets/";
@@ -144,16 +144,19 @@ final class DriveSheets {
         Map<String, Integer> ids = sheetIds(fileId);
         JSONArray requests = new JSONArray();
         int next = 1001;
+        Integer newProgress = null;
         for (Iterator<String> names = tabs.keys(); names.hasNext(); ) {
             String name = names.next();
             JSONArray rows = tabs.getJSONArray(name);
             int width = rows.length() == 0 ? 1 : Math.max(1, rows.getJSONArray(0).length());
             JSONObject grid = new JSONObject().put("rowCount", Math.max(rows.length(), 100))
-                    .put("columnCount", width);
+                    .put("columnCount", name.equals("Progress") ? Math.max(width, 18) : width);
             Integer id = ids.get(name);
             if (id == null) {
                 while (ids.containsValue(next)) next++;
                 id = next++;
+                ids.put(name, id);
+                if (name.equals("Progress")) newProgress = id;
                 requests.put(new JSONObject().put("addSheet", new JSONObject().put("properties",
                         new JSONObject().put("sheetId", (int) id).put("title", name)
                                 .put("gridProperties", grid))));
@@ -177,12 +180,37 @@ final class DriveSheets {
                     .put("rows", data)
                     .put("fields", "userEnteredValue")));
         }
+        if (newProgress != null) {
+            requests.put(progressChart(newProgress, "Blood pressure (daily average)", 1, new int[] {1, 2}));
+            requests.put(progressChart(newProgress, "Sugar (daily average, all times)", 19, new int[] {3}));
+        }
         // A new spreadsheet starts with one empty tab that is not needed.
         if (ids.containsKey("Sheet1") && !tabs.has("Sheet1")) {
             requests.put(new JSONObject().put("deleteSheet",
                     new JSONObject().put("sheetId", (int) ids.get("Sheet1"))));
         }
         request("POST", SHEETS + encode(fileId) + ":batchUpdate", new JSONObject().put("requests", requests));
+    }
+
+    private static JSONObject chartColumn(int sheet, int column) throws JSONException {
+        JSONObject range = new JSONObject().put("sheetId", sheet).put("startRowIndex", 0)
+                .put("startColumnIndex", column).put("endColumnIndex", column + 1);
+        return new JSONObject().put("sourceRange", new JSONObject().put("sources", new JSONArray().put(range)));
+    }
+
+    private static JSONObject progressChart(int sheet, String title, int row, int[] columns) throws JSONException {
+        JSONArray series = new JSONArray();
+        for (int column : columns) series.put(new JSONObject().put("series", chartColumn(sheet, column))
+                .put("targetAxis", "LEFT_AXIS"));
+        JSONObject basic = new JSONObject().put("chartType", "LINE").put("legendPosition", "BOTTOM_LEGEND")
+                .put("headerCount", 1).put("domains", new JSONArray().put(new JSONObject()
+                        .put("domain", chartColumn(sheet, 0)))).put("series", series);
+        JSONObject anchor = new JSONObject().put("sheetId", sheet).put("rowIndex", row).put("columnIndex", 7);
+        JSONObject position = new JSONObject().put("overlayPosition", new JSONObject().put("anchorCell", anchor)
+                .put("widthPixels", 600).put("heightPixels", 320));
+        return new JSONObject().put("addChart", new JSONObject().put("chart", new JSONObject()
+                .put("spec", new JSONObject().put("title", title).put("basicChart", basic))
+                .put("position", position)));
     }
 
     private static JSONObject cell(Object value) throws JSONException {

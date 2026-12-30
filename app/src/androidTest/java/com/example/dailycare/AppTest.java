@@ -300,6 +300,32 @@ public class AppTest {
     }
 
     @Test
+    public void progressTabSummarizesDailyReadings() throws Exception {
+        long now = System.currentTimeMillis();
+        Db.get(context).addReading(now, Db.BP, 120, 75, 70, "");
+        Db.get(context).addReading(now, Db.BP, 130, 85, 72, "");
+        Db.get(context).addReading(now, Db.SUGAR, 110, 0, 0, "Fasting");
+        Db.get(context).addReading(now, Db.EXERCISE, 30, 0, 0, "Walking");
+        org.json.JSONArray progress = Drive.snapshot(context).getJSONArray("Progress");
+        assertEquals(2, progress.length());
+        org.json.JSONArray day = progress.getJSONArray(1);
+        assertEquals(125, day.getInt(1));
+        assertEquals(80, day.getInt(2));
+        assertEquals(110, day.getInt(3));
+        assertEquals(30, day.getInt(4));
+        assertEquals("", day.getString(5));
+    }
+
+    @Test
+    public void liveSharingRequiresDriveConnection() {
+        launch();
+        tab("Progress");
+        tap("Share live family link");
+        dialogShows("Connect Google Drive first");
+        dialogButton("Cancel");
+    }
+
+    @Test
     public void changesAreSavedWithoutPressingSaveNow() throws Exception {
         FakeDrive fake = new FakeDrive();
         DriveSheets.Transport realTransport = Drive.transport;

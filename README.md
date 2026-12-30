@@ -23,6 +23,20 @@ The app asks only for the `drive.file` permission: the sheet it creates and what
 One phone writes to the sheet at a time, and edits made in the sheet by hand are overwritten at the
 next save. To move to a new phone, connect it to the same folder and choose **Restore**.
 
+## Share live progress with family
+
+Connect Google Drive and save once, then open **Progress > Share live family link**.
+The app syncs before offering the spreadsheet link. Open the sheet and use Google's
+**Share** option to give the intended family member viewer access if they do not already
+have it. Send the link from the app. They can view the **Progress** tab in their browser
+or Google Sheets without installing Daily Care.
+
+The Progress tab shows daily averages for blood pressure, sugar and stress, exercise
+minutes, and blood pressure and sugar charts. Updates appear after the owner's phone
+syncs. The link opens the **entire** data spreadsheet, including tablet names and any
+stress notes. Review who has access before sending it. The app does not grant access
+automatically or make the sheet public.
+
 ## One-time setup for whoever builds the app
 Google sign-in only works in a build that Google recognises.
 
