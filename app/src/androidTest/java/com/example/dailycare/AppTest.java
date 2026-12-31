@@ -243,6 +243,11 @@ public class AppTest {
         tap("6 months");
         onView(withText(containsString("mg/dL from 7 readings"))).perform(scrollTo()).check(matches(isDisplayed()));
         shot("23-trends-six-months");
+        onView(withText("Dashed lines are your targets.")).perform(scrollTo());
+        shot("24-chart-six-months");
+        tap("1 month");
+        onView(withText("Dashed lines are your targets.")).perform(scrollTo());
+        shot("25-chart-month");
     }
 
     @Test
