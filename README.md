@@ -11,7 +11,7 @@ It records and reminds. It does not diagnose or advise on doses.
 - Optional copy of the records in a Google Sheet, through Google sign-in
 - Family sharing: view-only access to your sheet, and a progress screen for each person who shares with you
 - Today's checklist, a weekly summary with a status for each measure, and a check-up tracker
-- Trend charts, a report to share, doctor-set targets, a button to call 112
+- Trends over a week, a month or six months (also for family members), a report to share, doctor-set targets, a button to call 112
 
 ## Save records to Google Drive (optional)
 The records can be kept in a Google Sheet called **Daily Care data**, in a folder you choose.

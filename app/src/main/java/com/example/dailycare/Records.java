@@ -54,9 +54,21 @@ final class Records {
         return out;
     }
 
+    private static Doses lookup(Map<String, Integer> taken) {
+        return (med, day, minute) -> {
+            Integer value = taken.get(med + ":" + day + ":" + minute);
+            return value == null ? -1 : value;
+        };
+    }
+
     static Records mine(Context c, Rules.Targets targets) {
         Db db = Db.get(c);
-        Records records = new Records(db.readings(null, 0, 100_000), db.medicines(), db::dose, targets, 0);
+        List<Db.Medicine> medicines = db.medicines();
+        Map<String, Integer> taken = new HashMap<>();
+        for (Db.Medicine m : medicines) {
+            for (Db.Dose d : db.doses(m.id)) taken.put(m.id + ":" + d.day + ":" + d.minute, d.taken ? 1 : 0);
+        }
+        Records records = new Records(db.readings(null, 0, 100_000), medicines, lookup(taken), targets, 0);
         for (Progress.Check check : Progress.Check.values()) {
             records.checkups.put(check, new long[] {Checkups.last(c, check), Checkups.months(c, check)});
         }
@@ -127,10 +139,7 @@ final class Records {
             if ("saved".equals(row.optString(0))) saved = row.getLong(1);
         }
 
-        Records records = new Records(readings, medicines, (med, day, minute) -> {
-            Integer value = taken.get(med + ":" + day + ":" + minute);
-            return value == null ? -1 : value;
-        }, t, saved);
+        Records records = new Records(readings, medicines, lookup(taken), t, saved);
 
         rows = tabs.getJSONArray("Checkups");
         for (int i = 1; i < rows.length(); i++) {

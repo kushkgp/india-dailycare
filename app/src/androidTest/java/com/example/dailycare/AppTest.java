@@ -224,6 +224,28 @@ public class AppTest {
     }
 
     @Test
+    public void trendsCoverAWeekMonthOrSixMonths() {
+        Db db = Db.get(context);
+        long now = System.currentTimeMillis();
+        long day = 24L * 60 * 60 * 1000;
+        int[] daysAgo = {100, 70, 40, 20, 12, 3, 0};
+        for (int i = 0; i < daysAgo.length; i++) {
+            db.addReading(now - daysAgo[i] * day, Db.BP, 150 - 3 * i, 95 - 2 * i, 0, "");
+            db.addReading(now - daysAgo[i] * day, Db.SUGAR, 150 - 5 * i, 0, 0, "Fasting");
+        }
+        launch();
+        tab("Progress");
+        // A month to begin with.
+        onView(withText(containsString("0 of 4 in target"))).perform(scrollTo()).check(matches(isDisplayed()));
+        shot("22-trends-month");
+        tap("1 week");
+        onView(withText(containsString("mg/dL from 2 readings"))).perform(scrollTo()).check(matches(isDisplayed()));
+        tap("6 months");
+        onView(withText(containsString("mg/dL from 7 readings"))).perform(scrollTo()).check(matches(isDisplayed()));
+        shot("23-trends-six-months");
+    }
+
+    @Test
     public void checkupDateCanBeRecorded() {
         launch();
         tap("Check-ups");

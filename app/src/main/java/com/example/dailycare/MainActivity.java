@@ -37,6 +37,7 @@ import com.example.dailycare.core.Plan;
 import com.example.dailycare.core.Progress;
 import com.example.dailycare.core.Rules;
 import com.example.dailycare.core.Tips;
+import com.example.dailycare.core.Trends;
 
 import com.google.android.gms.auth.api.identity.AuthorizationRequest;
 import com.google.android.gms.auth.api.identity.AuthorizationResult;
@@ -66,6 +67,8 @@ public class MainActivity extends Activity {
     /** Goes up with every screen, so a late network reply is not drawn over a different one. */
     private int screen;
     private Runnable back;
+    /** The time range the trends show. */
+    private Trends.Period period = Trends.Period.MONTH;
     /** The invitation being confirmed in Google's picker. */
     private String pendingInvite;
     private String pendingName;
@@ -420,27 +423,115 @@ public class MainActivity extends Activity {
         start("Progress", "Progress");
         Records records = Records.mine(this, targets());
         weekSummary(records, System.currentTimeMillis(), "This week", "you");
-        trendCharts(records);
+        trends(records, System.currentTimeMillis());
         page.addView(ui.primary("Share report with doctor", v -> shareReport()), ui.spaced(16));
     }
 
-    private void trendCharts(Records records) {
-        Rules.Targets t = records.targets;
+    /** Week, month or six-month view of the records, up to "now". */
+    private void trends(Records records, long now) {
         section("Trends");
+        LinearLayout choices = ui.row();
+        page.addView(choices, ui.spaced(8));
+        LinearLayout content = ui.column();
+        page.addView(content, ui.spaced(12));
+        Trends.Period[] periods = Trends.Period.values();
+        TextView[] options = new TextView[periods.length];
+        for (int i = 0; i < periods.length; i++) {
+            int index = i;
+            TextView option = ui.text(periods[i].label, 16, R.color.text, true);
+            option.setGravity(Gravity.CENTER);
+            option.setMinHeight(ui.dp(48));
+            option.setOnClickListener(v -> {
+                period = periods[index];
+                paint(options, index);
+                drawPeriod(content, records, now);
+            });
+            options[i] = option;
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+            if (i > 0) p.leftMargin = ui.dp(8);
+            choices.addView(option, p);
+        }
+        paint(options, period.ordinal());
+        drawPeriod(content, records, now);
+    }
+
+    /** Fills the area under the choices, leaving the rest of the screen and its scroll position alone. */
+    private void drawPeriod(LinearLayout content, Records records, long now) {
+        content.removeAllViews();
+        LinearLayout outer = page;
+        page = content;
+        ZoneId zone = ZoneId.systemDefault();
+        long last = Plan.epochDay(now, zone);
+        long first = period.firstDay(last);
+        long since = java.time.LocalDate.ofEpochDay(first).atStartOfDay(zone).toInstant().toEpochMilli();
+        Rules.Targets t = records.targets;
+
+        List<long[]> bp = new ArrayList<>();
+        List<long[]> fasting = new ArrayList<>();
+        List<int[]> pressures = new ArrayList<>();
+        int fastingSum = 0;
+        int minutes = 0;
+        int stressSum = 0;
+        int stressCount = 0;
+        for (Db.Reading r : records.readings(null, since, 100_000)) {
+            long day = Plan.epochDay(r.ts, zone);
+            if (day > last) continue;
+            if (Db.BP.equals(r.kind)) {
+                bp.add(new long[] {day, r.v1, r.v2});
+                pressures.add(new int[] {r.v1, r.v2});
+            } else if (Db.SUGAR.equals(r.kind) && Rules.SugarTag.FASTING.label.equals(r.label)) {
+                fasting.add(new long[] {day, r.v1, 0});
+                fastingSum += r.v1;
+            } else if (Db.EXERCISE.equals(r.kind)) {
+                minutes += r.v1;
+            } else if (Db.STRESS.equals(r.kind)) {
+                stressSum += r.v1;
+                stressCount++;
+            }
+        }
+        int taken = 0;
+        int expected = 0;
+        for (Db.Medicine m : records.medicines) {
+            int[] tally = Progress.doses(m.added, m.times, first, last, now, zone,
+                    (day, minute) -> records.doses.get(m.id, day, minute));
+            taken += tally[0];
+            expected += tally[1];
+        }
+
+        List<String> lines = new ArrayList<>();
+        int[] average = Progress.averageBp(pressures);
+        if (average != null) {
+            lines.add("Blood pressure: average " + average[0] + "/" + average[1] + ", "
+                    + Progress.bpInTarget(pressures, t) + " of " + pressures.size() + " in target");
+        }
+        if (!fasting.isEmpty()) {
+            lines.add("Fasting sugar: average " + Math.round((float) fastingSum / fasting.size()) + " mg/dL from "
+                    + count(fasting.size(), "reading"));
+        }
+        if (expected > 0) lines.add("Tablets: " + taken + " of " + count(expected, "dose") + " taken");
+        if (minutes > 0) lines.add("Exercise: " + count(minutes, "minute"));
+        if (stressCount > 0) {
+            lines.add("Stress: average " + amount(Math.round(10.0 * stressSum / stressCount) / 10.0) + " of 5");
+        }
+        LinearLayout totals = card();
+        totals.addView(ui.text("Over " + period.label, 19, R.color.text, true));
+        totals.addView(ui.text(lines.isEmpty() ? "Nothing recorded in this time."
+                : android.text.TextUtils.join("\n", lines), 15, R.color.text, false), ui.spaced(8));
+
+        String each = period.bucket == 1 ? "Daily average" : "Weekly average";
         LinearLayout pressure = card();
         pressure.addView(ui.text("Blood pressure", 19, R.color.text, true));
-        pressure.addView(ui.text("Last 30 readings", 14, R.color.muted, false));
-        List<Db.Reading> bp = records.readings(Db.BP, 0, 30);
-        Collections.reverse(bp);
-        if (bp.isEmpty()) {
-            pressure.addView(ui.text("No readings yet.", 16, R.color.muted, false), ui.spaced(12));
+        pressure.addView(ui.text(each, 14, R.color.muted, false));
+        List<Trends.Point> points = Trends.average(bp, last, period);
+        if (points.isEmpty()) {
+            pressure.addView(ui.text("No readings in this time.", 16, R.color.muted, false), ui.spaced(12));
         } else {
             List<int[]> series = new ArrayList<>();
-            series.add(bp.stream().mapToInt(r -> r.v1).toArray());
-            series.add(bp.stream().mapToInt(r -> r.v2).toArray());
-            chart(pressure, new ChartView(this, series,
-                    new int[] {ui.color(R.color.rose), ui.color(R.color.blue)},
-                    new int[] {t.sysBelow, t.diaBelow}));
+            series.add(points.stream().mapToInt(p -> p.first).toArray());
+            series.add(points.stream().mapToInt(p -> p.second).toArray());
+            datedChart(pressure, series, points, new int[] {ui.color(R.color.rose), ui.color(R.color.blue)},
+                    new int[] {t.sysBelow, t.diaBelow}, first, last);
             LinearLayout legend = ui.row();
             legend.addView(ui.pill("Top number", R.color.rose, R.color.rose_bg));
             TextView bottom = ui.pill("Bottom number", R.color.blue, R.color.blue_bg);
@@ -455,20 +546,32 @@ public class MainActivity extends Activity {
 
         LinearLayout sugarCard = card();
         sugarCard.addView(ui.text("Fasting sugar", 19, R.color.text, true));
-        sugarCard.addView(ui.text("Last 30 readings, mg/dL", 14, R.color.muted, false));
-        List<Db.Reading> fasting = new ArrayList<>();
-        for (Db.Reading r : records.readings(Db.SUGAR, 0, 500)) {
-            if (Rules.SugarTag.FASTING.label.equals(r.label) && fasting.size() < 30) fasting.add(r);
-        }
-        Collections.reverse(fasting);
-        if (fasting.isEmpty()) {
-            sugarCard.addView(ui.text("No fasting readings yet.", 16, R.color.muted, false), ui.spaced(12));
+        sugarCard.addView(ui.text(each + ", mg/dL", 14, R.color.muted, false));
+        points = Trends.average(fasting, last, period);
+        if (points.isEmpty()) {
+            sugarCard.addView(ui.text("No fasting readings in this time.", 16, R.color.muted, false),
+                    ui.spaced(12));
         } else {
             List<int[]> series = new ArrayList<>();
-            series.add(fasting.stream().mapToInt(r -> r.v1).toArray());
-            chart(sugarCard, new ChartView(this, series, new int[] {ui.color(R.color.amber)},
-                    new int[] {t.fastingMin, t.fastingMax}));
+            series.add(points.stream().mapToInt(p -> p.first).toArray());
+            datedChart(sugarCard, series, points, new int[] {ui.color(R.color.amber)},
+                    new int[] {t.fastingMin, t.fastingMax}, first, last);
         }
+        page = outer;
+    }
+
+    /** A chart with its first and last dates underneath. */
+    private void datedChart(LinearLayout parent, List<int[]> series, List<Trends.Point> points, int[] colors,
+                            int[] targets, long first, long last) {
+        float[] at = new float[points.size()];
+        for (int i = 0; i < at.length; i++) at[i] = points.get(i).at;
+        chart(parent, new ChartView(this, series, at, colors, targets));
+        LinearLayout dates = ui.row();
+        dates.setPadding(ui.dp(36), 0, 0, 0);
+        dates.addView(ui.text(date(first), 12, R.color.muted, false),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        dates.addView(ui.text(date(last), 12, R.color.muted, false));
+        parent.addView(dates, ui.spaced(6));
     }
 
     private void showHistory() {
@@ -1267,7 +1370,7 @@ public class MainActivity extends Activity {
             latest(records);
             weekSummary(records, asOf, "7 days up to " + date(Plan.epochDay(asOf, ZoneId.systemDefault())),
                     "they");
-            trendCharts(records);
+            trends(records, asOf);
             checkupSummary(records);
             recent(records);
         }

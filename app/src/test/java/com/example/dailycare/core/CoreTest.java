@@ -8,6 +8,7 @@ import static org.junit.Assert.assertTrue;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.Arrays;
+import java.util.List;
 import org.junit.Test;
 
 public class CoreTest {
@@ -180,5 +181,25 @@ public class CoreTest {
         String folder = "https://drive.google.com/drive/folders/1AbCdEfGh";
         assertNull(FamilyLink.parse(folder));
         assertTrue(FamilyLink.isFolderLink(folder));
+    }
+
+    @Test
+    public void trendsAverageByDayThenByWeek() {
+        List<long[]> rows = Arrays.asList(
+                new long[] {1000, 130, 80}, new long[] {1000, 140, 90},
+                new long[] {997, 120, 70}, new long[] {900, 150, 95}, new long[] {1001, 200, 100});
+        List<Trends.Point> week = Trends.average(rows, 1000, Trends.Period.WEEK);
+        assertEquals(2, week.size());
+        assertEquals(120, week.get(0).first);
+        assertEquals(135, week.get(1).first);
+        assertEquals(85, week.get(1).second);
+        assertEquals(0.5f, week.get(0).at, 0.001f);
+        assertEquals(1f, week.get(1).at, 0.001f);
+        // Six months takes in the old reading, and averages the latest week into one point.
+        List<Trends.Point> long6 = Trends.average(rows, 1000, Trends.Period.SIX_MONTHS);
+        assertEquals(2, long6.size());
+        assertEquals(150, long6.get(0).first);
+        assertEquals(130, long6.get(1).first);
+        assertTrue(Trends.average(rows, 500, Trends.Period.MONTH).isEmpty());
     }
 }

@@ -7,15 +7,18 @@ import android.view.View;
 
 import java.util.List;
 
-/** Small line chart, oldest value on the left, with gridlines and dashed target lines. */
+/** Small line chart, oldest value on the left, spaced by date, with gridlines and dashed target lines. */
 public class ChartView extends View {
     private final List<int[]> series;
     private final int[] colors;
     private final int[] targets;
+    /** Where each value sits from left (0) to right (1). */
+    private final float[] at;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-    public ChartView(Context c, List<int[]> series, int[] colors, int[] targets) {
+    public ChartView(Context c, List<int[]> series, float[] at, int[] colors, int[] targets) {
         super(c);
+        this.at = at;
         this.series = series;
         this.colors = colors;
         this.targets = targets;
@@ -67,12 +70,12 @@ public class ChartView extends View {
             int[] values = series.get(s);
             paint.setColor(colors[s]);
             paint.setStrokeWidth(2.5f * density);
-            float step = values.length > 1 ? (right - left) / (values.length - 1) : 0;
             for (int i = 0; i < values.length; i++) {
-                float x = left + step * i;
+                float x = left + (right - left) * at[i];
                 float y = y(values[i], min, max, height);
                 canvas.drawCircle(x, y, (i == values.length - 1 ? 5 : 3) * density, paint);
-                if (i > 0) canvas.drawLine(x - step, y(values[i - 1], min, max, height), x, y, paint);
+                if (i > 0) canvas.drawLine(left + (right - left) * at[i - 1], y(values[i - 1], min, max, height),
+                        x, y, paint);
             }
         }
     }
